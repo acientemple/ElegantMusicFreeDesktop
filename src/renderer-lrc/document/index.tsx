@@ -1,20 +1,17 @@
 import ReactDOM from "react-dom/client";
-import "animate.css";
 
 import bootstrap from "./bootstrap";
-import { HashRouter, Route, Routes } from "react-router-dom";
-import { ToastContainer } from "react-toastify";
 
-import "rc-slider/assets/index.css";
-import "react-toastify/dist/ReactToastify.css";
-import "./index.css"; // 全局样式
-import "./index.scss";
-import { toastDuration } from "@/common/constant";
-import useBootstrap from "./useBootstrap";
 import LyricWindowPage from "../pages";
 import { useEffect, useRef } from "react";
 import { ipcRendererSend } from "@/shared/ipc/renderer";
 import { getGlobalContext } from "@/shared/global-context/renderer";
+
+import "animate.css";
+import "rc-slider/assets/index.css";
+import "react-toastify/dist/ReactToastify.css";
+import "./index.css"; // 全局样式
+import "./index.scss";
 
 bootstrap().then(() => {
   ReactDOM.createRoot(document.getElementById("root")).render(<Root></Root>);
