@@ -18,7 +18,7 @@ import { URL } from "url";
 
 import AppConfig from "@shared/app-config/main";
 import PluginManager from "@shared/plugin-manager/main";
-import { dataDir } from "./stubs/electron.ts";
+import { dataDir, ipcRenderer } from "./stubs/electron.ts";
 import { handleProxyRequest } from "./proxy.ts";
 import { readBody, sendJson } from "./http-util";
 import { LibraryStore } from "./library/store";
@@ -255,12 +255,22 @@ const server = http.createServer(async (req, res) => {
                 return;
             }
             try {
-                const result = await PluginManager.callPluginMethod({
-                    hash,
-                    platform,
-                    method,
-                    args: args ?? [],
-                });
+                /**
+                 * 走 ipcRenderer.invoke 而不是直接调 PluginManager：
+                 * 桌面版的渲染进程也是这么调的，中间是 ipcMain 的 handler 表。
+                 * 有些插件（如「把你的歌单带走」）会在加载时劫持那个 handler，
+                 * 在取源失败时接管并跨平台兜底换源 —— 绕过 handler 表，
+                 * 这条兜底链就断了（表现为「某些歌永远播不出来」）。
+                 */
+                const result = await ipcRenderer.invoke(
+                    "@shared/plugin-manager/call-plugin-method",
+                    {
+                        hash,
+                        platform,
+                        method,
+                        args: args ?? [],
+                    },
+                );
                 sendJson(res, { result: result ?? null });
             } catch (e: any) {
                 console.error("[server] 调用插件方法失败:", e);
