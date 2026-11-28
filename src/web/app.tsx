@@ -110,6 +110,25 @@ export default function App() {
         [results, t],
     );
 
+    /**
+     * 播放歌单里的歌。
+     *
+     * 整个歌单作为播放队列，这样上一首/下一首就在歌单内循环。
+     */
+    const onPlaySheet = useCallback(
+        (
+            musicList: IMusic.IMusicItem[],
+            musicItem?: IMusic.IMusicItem,
+        ) => {
+            trackPlayer
+                .playMusicWithReplaceQueue(musicList, musicItem)
+                .catch((e: any) => {
+                    toast.error(`${t("playback.play_failed") ?? "播放失败"}：${e?.message ?? e}`);
+                });
+        },
+        [t],
+    );
+
     const onAddToSheet = useCallback(
         async (musicItem: IMusic.IMusicItem) => {
             if (!sheetId) {
@@ -164,7 +183,11 @@ export default function App() {
             </header>
 
             <div className="web-main">
-                <SheetPanel sheetId={sheetId} onSelect={setSheetId}></SheetPanel>
+                <SheetPanel
+                    sheetId={sheetId}
+                    onSelect={setSheetId}
+                    onPlay={onPlaySheet}
+                ></SheetPanel>
 
                 <main className="web-body">
                     <MusicList

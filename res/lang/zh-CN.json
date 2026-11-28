@@ -556,6 +556,7 @@
     "load_more": "加载更多",
     "add_to_sheet": "加入歌单",
     "no_sheet_selected": "请先在左侧选择或新建一个歌单",
-    "added_to_sheet": "已加入歌单「{{sheet}}」"
+    "added_to_sheet": "已加入歌单「{{sheet}}」",
+    "play_all": "播放全部"
   }
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "react-toastify";
 
@@ -12,6 +12,11 @@ interface IProps {
     /** 当前选中的歌单 id */
     sheetId: string;
     onSelect: (sheetId: string) => void;
+    /** 播放歌单里的歌：整个歌单作为播放队列 */
+    onPlay: (
+        musicList: IMusic.IMusicItem[],
+        musicItem?: IMusic.IMusicItem,
+    ) => void;
 }
 
 /**
@@ -58,6 +63,24 @@ export default function SheetPanel(props: IProps) {
         );
     };
 
+    const musicList = sheetItem?.musicList ?? [];
+
+    /** 播放某一首：整个歌单当队列，从这一首开始 */
+    const onPlaySong = useCallback(
+        (musicItem: IMusic.IMusicItem) => {
+            props.onPlay(musicList, musicItem);
+        },
+        [musicList, props],
+    );
+
+    /** 播放全部 */
+    const onPlayAll = useCallback(() => {
+        if (!musicList.length) {
+            return;
+        }
+        props.onPlay(musicList, musicList[0]);
+    }, [musicList, props]);
+
     return (
         <aside className="web-sheets">
             <div className="web-sheets-title">{t("side_bar.my_sheets")}</div>
@@ -101,11 +124,20 @@ export default function SheetPanel(props: IProps) {
 
             {sheetItem && pendingState === RequestStateCode.FINISHED ? (
                 <div className="web-sheet-detail">
-                    <div className="web-sheet-detail-title">
-                        {sheetItem.title}
+                    <div className="web-sheet-detail-head">
+                        <div className="web-sheet-detail-title">
+                            {sheetItem.title}
+                        </div>
+                        <button
+                            className="web-sheet-play-all"
+                            disabled={!musicList.length}
+                            onClick={onPlayAll}
+                        >
+                            {t("web.play_all")}
+                        </button>
                     </div>
-                    {(sheetItem.musicList ?? []).length ? (
-                        (sheetItem.musicList ?? []).map((musicItem, index) => {
+                    {musicList.length ? (
+                        musicList.map((musicItem, index) => {
                             const duration = normalizeDuration(
                                 musicItem.duration,
                             );
@@ -113,7 +145,15 @@ export default function SheetPanel(props: IProps) {
                                 <div
                                     className="web-sheet-song"
                                     key={`${musicItem.platform}-${musicItem.id}-${index}`}
+                                    onDoubleClick={() => onPlaySong(musicItem)}
                                 >
+                                    <button
+                                        className="web-sheet-song-play"
+                                        title={t("music_bar.play")}
+                                        onClick={() => onPlaySong(musicItem)}
+                                    >
+                                        ▶
+                                    </button>
                                     <span className="web-sheet-song-title">
                                         {musicItem.title}
                                     </span>
