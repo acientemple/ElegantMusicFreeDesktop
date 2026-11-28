@@ -91,6 +91,9 @@ typings/
 # Electron-Forge
 out/
 
+# Web 版前端构建产物（服务端产物在 out/ 里）
+web-dist/
+
 tmp
 
 plugins

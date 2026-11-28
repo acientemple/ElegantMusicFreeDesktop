@@ -1,0 +1,299 @@
+/* Web 版样式
+ *
+ * 桌面版的视觉是主题包（themepack）管的，Web 版阶段 1 先自带一套深色主题，
+ * 变量名与桌面版保持一致（camelCase），后面接主题包时不用改组件。
+ */
+
+:root {
+    --primaryColor: #f5a524;
+    --backgroundColor: #16181d;
+    --backgroundColor2: #1e2128;
+    --textColor: #e8eaed;
+    --textColor2: #9aa0a8;
+    --listHoverColor: #262a33;
+    --borderColor: #2c3039;
+    --webHeaderHeight: 64px;
+    --webPlayerHeight: 72px;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+html,
+body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: var(--backgroundColor);
+    color: var(--textColor);
+    font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+    font-size: 14px;
+}
+
+#root {
+    height: 100%;
+}
+
+.web-app {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+}
+
+/* 顶栏 */
+
+.web-header {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    height: var(--webHeaderHeight);
+    padding: 0 20px;
+    background: var(--backgroundColor2);
+    border-bottom: 1px solid var(--borderColor);
+    flex: none;
+}
+
+.web-brand {
+    font-size: 18px;
+    font-weight: 600;
+    color: var(--primaryColor);
+    white-space: nowrap;
+}
+
+.web-search {
+    display: flex;
+    flex: 1;
+    gap: 8px;
+    max-width: 640px;
+}
+
+.web-search-input {
+    flex: 1;
+    height: 36px;
+    padding: 0 12px;
+    border-radius: 6px;
+    border: 1px solid var(--borderColor);
+    background: var(--backgroundColor);
+    color: var(--textColor);
+    outline: none;
+}
+
+.web-search-input:focus {
+    border-color: var(--primaryColor);
+}
+
+.web-search-button,
+.web-load-more,
+.web-list-play {
+    height: 36px;
+    padding: 0 16px;
+    border-radius: 6px;
+    border: none;
+    background: var(--primaryColor);
+    color: #16181d;
+    cursor: pointer;
+}
+
+.web-search-button:disabled,
+.web-load-more:disabled {
+    opacity: 0.6;
+    cursor: default;
+}
+
+.web-select {
+    height: 36px;
+    padding: 0 8px;
+    border-radius: 6px;
+    border: 1px solid var(--borderColor);
+    background: var(--backgroundColor);
+    color: var(--textColor);
+}
+
+/* 列表 */
+
+.web-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 12px 20px 20px;
+}
+
+.web-empty {
+    padding: 60px 0;
+    text-align: center;
+    color: var(--textColor2);
+}
+
+.web-list-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 10px;
+    border-radius: 6px;
+    cursor: default;
+}
+
+.web-list-item:hover {
+    background: var(--listHoverColor);
+}
+
+.web-cover {
+    width: 40px;
+    height: 40px;
+    border-radius: 4px;
+    object-fit: cover;
+    background: var(--borderColor);
+    flex: none;
+}
+
+.web-list-main {
+    flex: 1;
+    min-width: 0;
+}
+
+.web-list-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.web-list-sub {
+    margin-top: 2px;
+    font-size: 12px;
+    color: var(--textColor2);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.web-list-platform {
+    width: 96px;
+    flex: none;
+    font-size: 12px;
+    color: var(--textColor2);
+}
+
+.web-list-duration {
+    width: 56px;
+    flex: none;
+    font-size: 12px;
+    color: var(--textColor2);
+    text-align: right;
+}
+
+.web-list-play {
+    height: 28px;
+    padding: 0 12px;
+    font-size: 12px;
+    flex: none;
+}
+
+.web-load-more {
+    display: block;
+    margin: 16px auto 0;
+}
+
+/* 播放条 */
+
+.web-player {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    height: var(--webPlayerHeight);
+    padding: 0 20px;
+    background: var(--backgroundColor2);
+    border-top: 1px solid var(--borderColor);
+    flex: none;
+}
+
+.web-player-info {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 260px;
+    min-width: 0;
+}
+
+.web-player-cover {
+    width: 44px;
+    height: 44px;
+    border-radius: 4px;
+    object-fit: cover;
+    background: var(--borderColor);
+    flex: none;
+}
+
+.web-player-text {
+    min-width: 0;
+}
+
+.web-player-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.web-player-sub {
+    margin-top: 2px;
+    font-size: 12px;
+    color: var(--textColor2);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.web-player-controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.web-player-button {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    border: none;
+    background: transparent;
+    color: var(--textColor);
+    font-size: 16px;
+    cursor: pointer;
+}
+
+.web-player-button:hover {
+    background: var(--listHoverColor);
+}
+
+.web-player-button-main {
+    background: var(--primaryColor);
+    color: #16181d;
+}
+
+.web-player-progress {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: 1;
+    min-width: 0;
+}
+
+.web-player-time {
+    font-size: 12px;
+    color: var(--textColor2);
+    width: 48px;
+    text-align: center;
+    flex: none;
+}
+
+.web-player-volume {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--textColor2);
+}
+
+.web-slider {
+    flex: 1;
+    min-width: 80px;
+    accent-color: var(--primaryColor);
+}
