@@ -20,6 +20,9 @@ import AppConfig from "@shared/app-config/main";
 import PluginManager from "@shared/plugin-manager/main";
 import { dataDir } from "./stubs/electron.ts";
 import { handleProxyRequest } from "./proxy.ts";
+import { readBody, sendJson } from "./http-util";
+import { LibraryStore } from "./library/store";
+import { handleLibraryRequest } from "./library/routes";
 
 const port = Number(process.env.PORT || 8787);
 const host = process.env.HOST || "0.0.0.0";
@@ -53,24 +56,6 @@ const mimeTypes: Record<string, string> = {
     ".map": "application/json; charset=utf-8",
     ".txt": "text/plain; charset=utf-8",
 };
-
-function sendJson(res: http.ServerResponse, data: unknown, status = 200) {
-    const body = JSON.stringify(data ?? null);
-    res.writeHead(status, {
-        "Content-Type": "application/json; charset=utf-8",
-        "Content-Length": Buffer.byteLength(body),
-        "Cache-Control": "no-store",
-    });
-    res.end(body);
-}
-
-async function readBody(req: http.IncomingMessage): Promise<string> {
-    const chunks: Buffer[] = [];
-    for await (const chunk of req) {
-        chunks.push(chunk as Buffer);
-    }
-    return Buffer.concat(chunks).toString("utf-8");
-}
 
 /** 阻止路径穿越：解析后必须仍在 root 之内 */
 function resolveStatic(root: string, urlPath: string): string | null {
@@ -117,6 +102,11 @@ const fakeWindowManager = {
     mainWindow: null,
     getAllWindows: (): never[] => [],
 } as any;
+
+/** 歌单库：整个库一个文件，落在数据目录里 */
+const libraryStore = new LibraryStore(
+    path.join(dataDir, "library.json"),
+);
 
 /**
  * 首次启动时把桌面版的插件复制过来。
@@ -173,6 +163,13 @@ async function setupRuntime() {
         `[server] 插件加载完成：${PluginManager.plugins.length} 个 ->`,
         PluginManager.plugins.map((it) => it.name).join(", "),
     );
+    // 歌单库
+    await libraryStore.load();
+    const libraryData = libraryStore.snapshot();
+    console.log(
+        `[server] 歌单库：${libraryData.sheets.length} 个歌单 / ${libraryData.musicStore.length} 首歌 ->`,
+        libraryStore.filePath,
+    );
 }
 
 /*#endregion*/
@@ -196,6 +193,18 @@ const server = http.createServer(async (req, res) => {
         /* 音源代理 */
         if (pathname === "/api/proxy") {
             handleProxyRequest(req, res);
+            return;
+        }
+
+        /* 歌单库 */
+        const handled = await handleLibraryRequest(
+            { store: libraryStore },
+            req,
+            res,
+            pathname,
+            url.searchParams,
+        );
+        if (handled) {
             return;
         }
 

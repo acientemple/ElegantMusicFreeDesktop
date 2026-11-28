@@ -1,0 +1,212 @@
+/**
+ * 引用计数与导入合并的单元测试。
+ *
+ * 这个文件只依赖 `pure.ts`（纯函数、零运行时依赖），所以能被 node:test 直接加载。
+ */
+
+import assert from "node:assert";
+import { describe, it } from "node:test";
+
+import {
+    getMusicKey,
+    getRefCount,
+    importSnapshot,
+    rebuildRefCounts,
+} from "./pure.ts";
+import type { ILibraryData, ILibrarySnapshot } from "./types.ts";
+import { refCountKey } from "../../common/library-keys.ts";
+
+function emptyData(): ILibraryData {
+    return {
+        version: 1,
+        updatedAt: 0,
+        sheets: [],
+        musicStore: [],
+        musicMeta: [],
+        musicMv: [],
+        musicDuration: [],
+        starredMusicSheets: [],
+    };
+}
+
+function song(platform: string, id: string, title = "歌") {
+    return { platform, id, title, artist: "人", album: "", artwork: "", duration: 100 };
+}
+
+describe("引用计数", () => {
+    it("按歌单里的引用数重新计算", () => {
+        const data = emptyData();
+        data.sheets = [
+            {
+                id: "a",
+                title: "A",
+                platform: "本地",
+                musicList: [
+                    { platform: "QQ音乐", id: "1" },
+                    { platform: "QQ音乐", id: "2" },
+                ],
+            },
+            {
+                id: "b",
+                title: "B",
+                platform: "本地",
+                musicList: [{ platform: "QQ音乐", id: "1" }],
+            },
+        ];
+        data.musicStore = [song("QQ音乐", "1"), song("QQ音乐", "2")];
+
+        rebuildRefCounts(data);
+
+        assert.equal(getRefCount(data.musicStore[0]), 2);
+        assert.equal(getRefCount(data.musicStore[1]), 1);
+    });
+
+    it("没人引用的歌会被清掉", () => {
+        const data = emptyData();
+        data.musicStore = [song("QQ音乐", "1"), song("QQ音乐", "2")];
+        data.sheets = [
+            {
+                id: "a",
+                title: "A",
+                platform: "本地",
+                musicList: [{ platform: "QQ音乐", id: "1" }],
+            },
+        ];
+
+        rebuildRefCounts(data);
+
+        assert.equal(data.musicStore.length, 1);
+        assert.equal(data.musicStore[0].id, "1");
+    });
+
+    it("带内部数据（比如关联歌词）的歌即使没人引用也留着", () => {
+        const data = emptyData();
+        const orphan: any = song("QQ音乐", "1");
+        orphan["$"] = { associatedLrc: { id: "x" } };
+        data.musicStore = [orphan];
+
+        rebuildRefCounts(data);
+
+        assert.equal(data.musicStore.length, 1);
+        assert.equal(getRefCount(data.musicStore[0]), 0);
+    });
+
+    it("老 Dexie 数据没有计数也能数出来", () => {
+        // 模拟从 IndexedDB 读出来的数据：没有 $ref 字段
+        const data = emptyData();
+        data.sheets = [
+            {
+                id: "a",
+                title: "A",
+                platform: "本地",
+                musicList: [{ platform: "QQ音乐", id: "1" }],
+            },
+            {
+                id: "b",
+                title: "B",
+                platform: "本地",
+                musicList: [{ platform: "QQ音乐", id: "1" }],
+            },
+        ];
+        data.musicStore = [song("QQ音乐", "1")];
+
+        rebuildRefCounts(data);
+
+        assert.equal(data.musicStore[0][refCountKey], 2);
+    });
+});
+
+describe("导入合并", () => {
+    function snapshot(): ILibrarySnapshot {
+        return {
+            sheets: [
+                {
+                    id: "a",
+                    title: "歌单 A",
+                    platform: "本地",
+                    musicList: [{ platform: "QQ音乐", id: "1" }],
+                },
+            ],
+            musicStore: [song("QQ音乐", "1")],
+            musicMeta: [{ platform: "QQ音乐", id: "1", title: "改过的名字" }],
+            musicMv: [],
+            musicDuration: [{ platform: "QQ音乐", id: "1", duration: 233 }],
+            starredMusicSheets: [
+                { platform: "网易云", id: "9", title: "收藏的歌单" },
+            ],
+        };
+    }
+
+    it("merge 会补上缺失的歌单", () => {
+        const data = emptyData();
+        const result = importSnapshot(data, snapshot(), "merge");
+
+        assert.equal(result.sheetsAdded, 1);
+        assert.equal(result.sheetsSkipped, 0);
+        assert.equal(data.sheets.length, 1);
+        assert.equal(data.musicMeta.length, 1);
+        assert.equal(data.musicDuration.length, 1);
+        assert.equal(data.starredMusicSheets.length, 1);
+    });
+
+    it("merge 不会覆盖服务端已有的歌单", () => {
+        const data = emptyData();
+        data.sheets = [
+            {
+                id: "a",
+                title: "我在 Web 端改过的名字",
+                platform: "本地",
+                musicList: [],
+            },
+        ];
+
+        const result = importSnapshot(data, snapshot(), "merge");
+
+        assert.equal(result.sheetsAdded, 0);
+        assert.equal(result.sheetsSkipped, 1);
+        assert.equal(data.sheets[0].title, "我在 Web 端改过的名字");
+    });
+
+    it("overwrite 会整份替换", () => {
+        const data = emptyData();
+        data.sheets = [
+            { id: "old", title: "旧歌单", platform: "本地", musicList: [] },
+        ];
+        data.musicStore = [song("QQ音乐", "stale")];
+
+        const result = importSnapshot(data, snapshot(), "overwrite");
+
+        assert.equal(result.mode, "overwrite");
+        assert.equal(data.sheets.length, 1);
+        assert.equal(data.sheets[0].id, "a");
+        assert.equal(
+            data.musicStore.find((it) => it.id === "stale"),
+            undefined,
+        );
+    });
+
+    it("导入后会重算引用计数", () => {
+        const data = emptyData();
+        importSnapshot(data, snapshot(), "merge");
+
+        const music = data.musicStore.find((it) => it.id === "1");
+        assert.ok(music);
+        assert.equal(getRefCount(music), 1);
+    });
+
+    it("重复导入同一个快照不会产生重复歌单", () => {
+        const data = emptyData();
+        importSnapshot(data, snapshot(), "merge");
+        const second = importSnapshot(data, snapshot(), "merge");
+
+        assert.equal(second.sheetsAdded, 0);
+        assert.equal(second.sheetsSkipped, 1);
+        assert.equal(data.sheets.length, 1);
+    });
+});
+
+describe("工具函数", () => {
+    it("歌曲唯一键是 platform@id", () => {
+        assert.equal(getMusicKey("QQ音乐", "123"), "QQ音乐@123");
+    });
+});
