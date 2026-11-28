@@ -14,6 +14,8 @@ import MusicBar from "@renderer/components/MusicBar";
 import MusicDetail from "@renderer/components/MusicDetail";
 import PanelComponent from "@renderer/components/Panel";
 
+import VisualizationOverlay from "./components/VisualizationOverlay";
+
 import "@renderer/app.scss";
 
 export default function App() {
@@ -26,6 +28,11 @@ export default function App() {
             </div>
             <MusicDetail></MusicDetail>
             <MusicBar></MusicBar>
+            {/**
+             * 音乐可视化：桌面版是独立窗口，网页版改成页内浮层。
+             * 组件自己按显隐状态决定要不要渲染引擎。
+             */}
+            <VisualizationOverlay></VisualizationOverlay>
         </div>
     );
 }

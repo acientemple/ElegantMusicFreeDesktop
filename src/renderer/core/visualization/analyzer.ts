@@ -214,6 +214,20 @@ export class AudioAnalyzer {
     }
 
     /**
+     * 恢复分析用的 AudioContext。
+     *
+     * 浏览器的自动播放策略要求 AudioContext 处于 running 才会产出数据，
+     * 而新建的 context 在没有用户激活时是 suspended 的 —— 表现就是
+     * 「可视化没反应」（level 恒为 0）。
+     *
+     * 桌面版（Electron）没有这个限制，这里调用是安全的空操作。
+     * 网页版由用户在「可视化」按钮上的真实点击来触发本方法。
+     */
+    public resume(): void {
+        void this.context?.resume?.();
+    }
+
+    /**
      * 读一帧分析数据。
      *
      * 任何一步失败都只降级（返回静默帧），不抛错、不中断播放。
@@ -221,6 +235,13 @@ export class AudioAnalyzer {
     readFrame(): IVisualization.IAudioFrame {
         const frequency = new Uint8Array(FREQUENCY_BIN_COUNT);
         const waveform = new Uint8Array(WAVEFORM_SAMPLE_COUNT);
+
+        // context 被浏览器策略挂起时，每帧试一次恢复。
+        // 用户一旦在页面上点过东西（sticky activation），
+        // 恢复就会成功，分析随即出数据。
+        if (this.context?.state === "suspended") {
+            this.resume();
+        }
 
         if (!this.isAvailable || !this.analyser || !this.element) {
             return {

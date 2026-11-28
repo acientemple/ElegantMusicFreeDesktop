@@ -1,5 +1,6 @@
 {
   "common": {
+    "close": "Close",
     "cancel": "Cancel",
     "confirm": "Confirm",
     "download": "Download",
@@ -510,6 +511,8 @@
     },
     "visualization": {
       "enable": "Enable visualization window",
+      "enable_inline": "Enable visualization",
+      "effect_label": "Effect",
       "effect": {
         "random": "Random rotation",
         "bars": "Bars",

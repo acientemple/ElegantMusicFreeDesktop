@@ -17,6 +17,8 @@ import { useQuality, useRepeatMode, useSpeed, useVolume } from "@renderer/core/t
 import { appWindowUtil } from "@shared/utils/renderer";
 import { musicDetailShownStore } from "@renderer/components/MusicDetail/store";
 import { isWeb } from "@/renderer/utils/is-web";
+import { setVisualizationOverlayVisible } from "@renderer/core/visualization/overlay-store";
+import { audioAnalyzer } from "@renderer/core/visualization";
 
 export default function Extra() {
     const repeatMode = useRepeatMode();
@@ -31,7 +33,11 @@ export default function Extra() {
             <VolumeBtn></VolumeBtn>
             {showWindowBtns ? <LyricBtn></LyricBtn> : null}
             <KaraokeBtn></KaraokeBtn>
-            {showWindowBtns ? <VisualizationBtn></VisualizationBtn> : null}
+            {/**
+             * 可视化：桌面版是独立窗口，网页版是页内浮层，
+             * 两种形态都由这个按钮控制，所以两端都显示。
+             */}
+            <VisualizationBtn></VisualizationBtn>
             <div
                 className="extra-btn"
                 onClick={() => {
@@ -324,6 +330,15 @@ function VisualizationBtn() {
             role="button"
             title={t("music_bar.visualization")}
             onClick={() => {
+                if (isWeb()) {
+                    // 网页版：没有独立窗口，改成切页内浮层
+                    const next = !enabled;
+                    setVisualizationOverlayVisible(next);
+                    // 浏览器的自动播放策略要求 AudioContext 在用户手势里恢复，
+                    // 这次点击正是那个手势
+                    audioAnalyzer.resume();
+                    return;
+                }
                 appWindowUtil.setVisualizationWindow(!enabled);
             }}
         >

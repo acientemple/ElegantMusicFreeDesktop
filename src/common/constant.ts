@@ -245,6 +245,12 @@ export const zIndexLevels = {
     musicDetail: 3000,
     /** 底部播放条 */
     musicBar: 4000,
+    /**
+     * 网页版的页内音乐可视化浮层。
+     * 必须高于播放条(4000)，否则播放条会浮在画面上；
+     * 又不能盖住侧滑面板(10000)与操作弹窗(10010)。
+     */
+    visualization: 5000,
     /** 侧滑面板（Panel） */
     panel: 10000,
     /** 操作弹窗（Modal） */

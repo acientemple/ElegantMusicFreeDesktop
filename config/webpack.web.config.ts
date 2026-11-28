@@ -103,6 +103,11 @@ export const webConfig: Configuration = {
                 __dirname,
                 "../src/web/stubs/local-music.ts",
             ),
+            // 可视化的效果引擎与 8 个效果，桌面版给独立窗口用，网页版给页内浮层用
+            "@renderer-visualization": path.join(
+                __dirname,
+                "../src/renderer-visualization",
+            ),
             "@": path.join(__dirname, "../src"),
             "@renderer": path.join(__dirname, "../src/renderer"),
             "@shared": path.join(__dirname, "../src/shared"),

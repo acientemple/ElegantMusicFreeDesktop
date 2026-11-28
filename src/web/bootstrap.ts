@@ -26,6 +26,8 @@ import { setupMusicMeta } from "@renderer/core/music-meta";
 import { setupMusicMv } from "@renderer/core/music-mv";
 import { setupRecentlyPlaylist } from "@renderer/core/recently-playlist";
 import trackPlayer from "@renderer/core/track-player";
+import { startVisualizationService } from "@renderer/core/visualization";
+import { initVisualizationOverlay } from "@renderer/core/visualization/overlay-store";
 
 import { migrateLocalLibrary } from "./migrate";
 
@@ -55,6 +57,11 @@ export default async function () {
     setupCommandAndEvents();
     setupDeviceChange();
     setupRecentlyPlaylist();
+    // 音乐可视化：桌面版是独立窗口，网页版是页内浮层，
+    // 但分析器与取帧通道是同一套，网页端的 message-bus 形状兼容
+    startVisualizationService();
+    // 可视化浮层的显隐跟着配置走，与桌面版的独立窗口一个语义
+    initVisualizationOverlay(!!AppConfig.getConfig("visualization.enabled"));
     // 音源代理在服务端本体上，这里只是登记一下
     ServiceManager.setup();
 

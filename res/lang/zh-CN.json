@@ -1,5 +1,6 @@
 {
   "common": {
+    "close": "关闭",
     "cancel": "取消",
     "confirm": "确认",
     "download": "下载",
@@ -510,6 +511,8 @@
     },
     "visualization": {
       "enable": "启用可视化窗口",
+      "enable_inline": "启用可视化",
+      "effect_label": "效果",
       "effect": {
         "random": "随机轮换",
         "bars": "条形频谱",

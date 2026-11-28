@@ -1,0 +1,77 @@
+/**
+ * 页内音乐可视化浮层的样式。
+ *
+ * 层级与 zIndexLevels.visualization(5000) 保持一致：
+ * 必须高于播放条(4000)，又不能盖住侧滑面板(10000)与操作弹窗(10010)。
+ */
+.web-visualization-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 5000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 0, 0.72);
+    backdrop-filter: blur(12px);
+    animation: web-visualization-fade-in 0.2s ease;
+}
+
+@keyframes web-visualization-fade-in {
+    from {
+        opacity: 0;
+    }
+    to {
+        opacity: 1;
+    }
+}
+
+.web-visualization-panel {
+    position: relative;
+    width: min(960px, 86vw);
+    aspect-ratio: 16 / 9;
+    max-height: 82vh;
+    border-radius: 16px;
+    overflow: hidden;
+    background: var(--backgroundColor, #232c36);
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+}
+
+.web-visualization-canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+.web-visualization-close {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    cursor: pointer;
+    color: var(--textColor, #fff);
+    background: rgba(0, 0, 0, 0.4);
+    opacity: 0.65;
+    transition: all 0.2s ease;
+
+    &:hover {
+        opacity: 1;
+        background: rgba(0, 0, 0, 0.65);
+    }
+}
+
+.web-visualization-unavailable {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    font-size: 16px;
+    color: var(--textColor, #fff);
+    opacity: 0.7;
+    white-space: nowrap;
+}
