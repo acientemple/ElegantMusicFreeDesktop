@@ -4,11 +4,15 @@ import MySheets from "./widgets/MySheets";
 import { useMatch, useNavigate } from "react-router";
 import StarredSheets from "./widgets/StarredSheets";
 import { useTranslation } from "react-i18next";
+import { isWeb } from "@/renderer/utils/is-web";
 
 export default function () {
     const navigate = useNavigate();
     const routePathMatch = useMatch("/main/:routePath");
     const { t } = useTranslation();
+
+    // 下载管理与本地音乐都要落地磁盘，浏览器里没有
+    const webHiddenRoutes = ["download", "local-music"];
 
     const options = [
         {
@@ -45,17 +49,22 @@ export default function () {
 
     return (
         <div className="side-bar-container">
-            {options.map((item) => (
-                <ListItem
-                    key={item.route}
-                    iconName={item.iconName}
-                    title={item.title}
-                    selected={routePathMatch?.params?.routePath === item.route}
-                    onClick={() => {
-                        navigate(`/main/${item.route}`);
-                    }}
-                ></ListItem>
-            ))}
+            {options.map((item) => {
+                if (isWeb() && webHiddenRoutes.includes(item.route)) {
+                    return null;
+                }
+                return (
+                    <ListItem
+                        key={item.route}
+                        iconName={item.iconName}
+                        title={item.title}
+                        selected={routePathMatch?.params?.routePath === item.route}
+                        onClick={() => {
+                            navigate(`/main/${item.route}`);
+                        }}
+                    ></ListItem>
+                );
+            })}
             <MySheets></MySheets>
             <StarredSheets></StarredSheets>
         </div>

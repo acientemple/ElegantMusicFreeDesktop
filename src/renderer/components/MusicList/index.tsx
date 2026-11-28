@@ -34,6 +34,7 @@ import DragReceiver, { startDrag } from "../DragReceiver";
 import { i18n } from "@/shared/i18n/renderer";
 import { useCurrentMusic } from "@renderer/core/track-player/hooks";
 import isLocalMusic from "@/renderer/utils/is-local-music";
+import { isWeb } from "@/renderer/utils/is-web";
 import AppConfig from "@shared/app-config/renderer";
 import PluginManager from "@shared/plugin-manager/renderer";
 import { shellUtil } from "@shared/utils/renderer";
@@ -307,95 +308,98 @@ export function showMusicContextMenu(
         },
     );
 
-    menuItems.push(
-        {
-            title: i18n.t("common.download"),
-            icon: "array-download-tray",
-            show: isArray
-                ? !musicItems.every(
-                    (item) => isLocalMusic(item) || Downloader.isDownloaded(item),
-                )
-                : !isLocalMusic(musicItems) && !Downloader.isDownloaded(musicItems),
-            onClick() {
-                Downloader.startDownload(musicItems);
+    // 下载相关（下载到本地磁盘、删除下载、在文件夹中显示）只有桌面端有
+    if (!isWeb()) {
+        menuItems.push(
+            {
+                title: i18n.t("common.download"),
+                icon: "array-download-tray",
+                show: isArray
+                    ? !musicItems.every(
+                        (item) => isLocalMusic(item) || Downloader.isDownloaded(item),
+                    )
+                    : !isLocalMusic(musicItems) && !Downloader.isDownloaded(musicItems),
+                onClick() {
+                    Downloader.startDownload(musicItems);
+                },
             },
-        },
-        {
-            title: i18n.t("music_list_context_menu.delete_local_download"),
-            icon: "trash",
-            show:
-                (isArray && musicItems.every((it) => Downloader.isDownloaded(it))) ||
-                (!isArray && Downloader.isDownloaded(musicItems)),
-            async onClick() {
-                const [isSuccess, info] = await Downloader.removeDownloadedMusic(
-                    musicItems,
-                    true,
-                );
-                if (isSuccess) {
-                    if (isArray) {
-                        toast.success(
-                            i18n.t(
-                                "music_list_context_menu.delete_local_downloaded_songs_success",
-                                {
-                                    musicNums: musicItems.length,
-                                },
-                            ),
-                        );
-                    } else {
-                        toast.success(
-                            i18n.t(
-                                "music_list_context_menu.delete_local_downloaded_song_success",
-                                {
-                                    songName: (musicItems as IMusic.IMusicItem).title,
-                                },
-                            ),
-                        );
-                    }
-                } else if (info?.msg) {
-                    toast.error(info.msg);
-                }
-            },
-        },
-        {
-            title: i18n.t(
-                "music_list_context_menu.reveal_local_music_in_file_explorer",
-            ),
-            icon: "folder-open",
-            show:
-                !isArray &&
-                (Downloader.isDownloaded(musicItems) ||
-                    musicItems?.platform === localPluginName),
-            async onClick() {
-                try {
-                    if (!isArray) {
-                        let realTimeMusicItem = musicItems;
-                        if (musicItems.platform !== localPluginName) {
-                            realTimeMusicItem = await musicSheetDB.musicStore.get([
-                                musicItems.platform,
-                                musicItems.id,
-                            ]);
-                        }
-
-                        const downloadPath = getInternalData<IMusic.IMusicItemInternalData>(
-                            realTimeMusicItem,
-                            "downloadData",
-                        )?.path;
-
-                        const result = await shellUtil.showItemInFolder(downloadPath);
-                        if (!result) {
-                            throw new Error();
-                        }
-                    }
-                } catch (e) {
-                    toast.error(
-                        `${i18n.t(
-                            "music_list_context_menu.reveal_local_music_in_file_explorer_fail",
-                        )} ${e?.message ?? ""}`,
+            {
+                title: i18n.t("music_list_context_menu.delete_local_download"),
+                icon: "trash",
+                show:
+                    (isArray && musicItems.every((it) => Downloader.isDownloaded(it))) ||
+                    (!isArray && Downloader.isDownloaded(musicItems)),
+                async onClick() {
+                    const [isSuccess, info] = await Downloader.removeDownloadedMusic(
+                        musicItems,
+                        true,
                     );
-                }
+                    if (isSuccess) {
+                        if (isArray) {
+                            toast.success(
+                                i18n.t(
+                                    "music_list_context_menu.delete_local_downloaded_songs_success",
+                                    {
+                                        musicNums: musicItems.length,
+                                    },
+                                ),
+                            );
+                        } else {
+                            toast.success(
+                                i18n.t(
+                                    "music_list_context_menu.delete_local_downloaded_song_success",
+                                    {
+                                        songName: (musicItems as IMusic.IMusicItem).title,
+                                    },
+                                ),
+                            );
+                        }
+                    } else if (info?.msg) {
+                        toast.error(info.msg);
+                    }
+                },
             },
-        },
-    );
+            {
+                title: i18n.t(
+                    "music_list_context_menu.reveal_local_music_in_file_explorer",
+                ),
+                icon: "folder-open",
+                show:
+                    !isArray &&
+                    (Downloader.isDownloaded(musicItems) ||
+                        musicItems?.platform === localPluginName),
+                async onClick() {
+                    try {
+                        if (!isArray) {
+                            let realTimeMusicItem = musicItems;
+                            if (musicItems.platform !== localPluginName) {
+                                realTimeMusicItem = await musicSheetDB.musicStore.get([
+                                    musicItems.platform,
+                                    musicItems.id,
+                                ]);
+                            }
+
+                            const downloadPath = getInternalData<IMusic.IMusicItemInternalData>(
+                                realTimeMusicItem,
+                                "downloadData",
+                            )?.path;
+
+                            const result = await shellUtil.showItemInFolder(downloadPath);
+                            if (!result) {
+                                throw new Error();
+                            }
+                        }
+                    } catch (e) {
+                        toast.error(
+                            `${i18n.t(
+                                "music_list_context_menu.reveal_local_music_in_file_explorer_fail",
+                            )} ${e?.message ?? ""}`,
+                        );
+                    }
+                },
+            },
+        );
+    }
 
     showContextMenu({
         x,

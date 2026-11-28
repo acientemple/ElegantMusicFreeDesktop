@@ -5,6 +5,7 @@ import "./index.scss";
 import { DownloadState, localPluginName } from "@/common/constant";
 import Downloader from "@/renderer/core/downloader";
 import { useTranslation } from "react-i18next";
+import { isWeb } from "@/renderer/utils/is-web";
 
 interface IMusicDownloadedProps {
     musicItem: IMusic.IMusicItem;
@@ -21,6 +22,11 @@ function MusicDownloaded(props: IMusicDownloadedProps) {
     const isDownloadedOrLocal =
     downloadState === DownloadState.DONE ||
     musicItem?.platform === localPluginName;
+
+    // Web 版没有「下载到本地磁盘」，整列不显示
+    if (isWeb()) {
+        return null;
+    }
 
     let iconName: SvgAssetIconNames = "array-download-tray";
 

@@ -17,6 +17,8 @@ import type { IAppConfig } from "@/types/app-config";
 import { getJson, postJson } from "@/common/http-request";
 import { ServiceName } from "@shared/service-manager/common";
 
+import { messageBus } from "./message-bus";
+
 /*#endregion*/
 
 /*#region app-config --------------------------------------------*/
@@ -220,11 +222,21 @@ const globalContextMod = {
 
 const utilsMod = {
     fs: {
-        writeFile: async (): Promise<void> => {
-            throw new Error("Web 版不支持写入本地文件");
+        /** 浏览器里没有磁盘，「写文件」= 触发一次下载 */
+        writeFile: async (
+            filePath: string,
+            content: string,
+        ): Promise<void> => {
+            downloadFile(fileNameOf(filePath, "download.txt"), content ?? "");
         },
-        readFile: async (): Promise<string> => {
-            throw new Error("Web 版不支持读取本地文件");
+        /** 读回 showOpenDialog 选中的那个文件 */
+        readFile: async (filePath: string): Promise<string> => {
+            const name = fileNameOf(filePath, "");
+            const file = pickedFiles.get(name);
+            if (!file) {
+                throw new Error(`文件未打开：${name}`);
+            }
+            return await file.text();
         },
         isFile: async (): Promise<boolean> => false,
         isFolder: async (): Promise<boolean> => false,
@@ -257,10 +269,42 @@ const utilsMod = {
         showItemInFolder: async (): Promise<boolean> => false,
     },
     dialog: {
-        showOpenDialog: async (): Promise<any> =>
-            ({ canceled: true, filePaths: [] }) as any,
-        showSaveDialog: async (): Promise<any> =>
-            ({ canceled: true, filePath: "" }) as any,
+        /**
+         * 打开文件选择器。
+         * 选中的 File 按文件名存起来，随后 `fs.readFile` 按名字取回。
+         */
+        showOpenDialog: async (
+            options?: Electron.OpenDialogOptions,
+        ): Promise<any> => {
+            const filters = options?.filters ?? [];
+            const accept = filters
+                .flatMap((it) => it.extensions ?? [])
+                .map((ext) => (ext.startsWith(".") ? ext : `.${ext}`))
+                .join(",");
+            const files = await pickFiles(accept);
+            if (!files.length) {
+                return { canceled: true, filePaths: [] };
+            }
+            files.forEach((file) => {
+                pickedFiles.set(file.name, file);
+            });
+            return {
+                canceled: false,
+                filePaths: files.map((it) => it.name),
+            };
+        },
+        /**
+         * 「另存为」。
+         * 浏览器里问不出真正的保存路径，这里只把文件名定下来，
+         * 真正的下载发生在随后的 `fs.writeFile`。
+         */
+        showSaveDialog: async (options?: any): Promise<any> => {
+            const defaultPath = options?.defaultPath ?? "download.txt";
+            return {
+                canceled: false,
+                filePath: fileNameOf(defaultPath, "download.txt"),
+            };
+        },
     },
     updater: {
         download: async (): Promise<{ filePath: string }> => {
@@ -274,6 +318,158 @@ const utilsMod = {
         getLastResult: async (): Promise<string | null> => null,
         onProgress: (): (() => void) => (): void => undefined,
         onStatus: (): (() => void) => (): void => undefined,
+    },
+};
+
+/*#endregion*/
+
+/*#region 浏览器里的文件读写 ---------------------------------------*/
+
+/**
+ * 桌面版用 Electron 的「保存/打开」对话框 + fs 落盘。
+ * 浏览器里换成 Blob 下载 + `<input type="file">`，
+ * **调用顺序保持不变**：
+ *
+ * - `showSaveDialog` 只负责问出文件名，真正落盘在随后的 `fs.writeFile`
+ * - `showOpenDialog` 负责把文件读进来，随后 `fs.readFile` 按文件名取回内容
+ *
+ * 这样上层代码（歌单导入导出、歌词导出等）一行都不用改。
+ */
+
+/** showOpenDialog 选中的文件，按文件名索引 */
+const pickedFiles = new Map<string, File>();
+
+/** 触发一次浏览器下载 */
+function downloadFile(fileName: string, content: string, mime = "text/plain") {
+    const blob = new Blob([content], { type: `${mime};charset=utf-8` });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = fileName;
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+    // 立刻 revoke 会让部分浏览器来不及取数据，延后一拍
+    setTimeout(() => {
+        URL.revokeObjectURL(url);
+    }, 1000);
+}
+
+/** 从 options.defaultPath 里取出文件名（可能带目录） */
+function fileNameOf(path: string, fallback: string) {
+    const base = String(path ?? "")
+        .replace(/\\/g, "/")
+        .split("/")
+        .pop();
+    return base || fallback;
+}
+
+/** 打开系统文件选择器 */
+function pickFiles(accept: string): Promise<File[]> {
+    return new Promise((resolve) => {
+        const input = document.createElement("input");
+        input.type = "file";
+        if (accept) {
+            input.accept = accept;
+        }
+        input.style.display = "none";
+        let settled = false;
+        const finish = (files: File[]) => {
+            if (settled) {
+                return;
+            }
+            settled = true;
+            input.remove();
+            resolve(files);
+        };
+        input.addEventListener("change", () => {
+            finish(Array.from(input.files ?? []));
+        });
+        // 用户取消时不会触发 change，靠窗口重新获得焦点来收尾
+        window.addEventListener(
+            "focus",
+            () => {
+                setTimeout(() => {
+                    if (!input.files?.length) {
+                        finish([]);
+                    }
+                }, 500);
+            },
+            { once: true },
+        );
+        document.body.appendChild(input);
+        input.click();
+    });
+}
+
+/*#endregion*/
+
+/*#region message-bus ---------------------------------------------*/
+
+/**
+ * 浏览器里没有多窗口，命令只在页内流转，
+ * 实现见 `src/web/message-bus.ts`。
+ */
+
+/*#endregion*/
+
+/*#region theme-pack ------------------------------------------------*/
+
+/**
+ * 主题包在桌面版是磁盘上的目录（config.json + index.css）。
+ * Web 版的主题包由服务端托管，前端只负责把 CSS 注进页面。
+ */
+const themeNodeId = "themepack-node";
+
+const themePackMod = {
+    async selectTheme(themePack: ICommon.IThemePack | null) {
+        const themeNode = document.querySelector(`#${themeNodeId}`);
+        if (!themeNode) {
+            return;
+        }
+        if (!themePack) {
+            themeNode.innerHTML = "";
+            return;
+        }
+        try {
+            const css = await getJson<string>(
+                `/api/theme/css?hash=${encodeURIComponent(themePack.hash)}`,
+            );
+            themeNode.innerHTML = css ?? "";
+        } catch {
+            themeNode.innerHTML = "";
+        }
+    },
+    async initCurrentTheme() {
+        try {
+            return await getJson<ICommon.IThemePack | null>("/api/theme/current");
+        } catch {
+            return null;
+        }
+    },
+    async loadThemePacks() {
+        try {
+            return (
+                (await getJson<ICommon.IThemePack[]>("/api/theme/list")) ?? []
+            );
+        } catch {
+            return [];
+        }
+    },
+    async installThemePack() {
+        throw new Error("Web 版暂不支持安装本地主题包");
+    },
+    async uninstallThemePack() {
+        throw new Error("Web 版暂不支持卸载本地主题包");
+    },
+    async installRemoteThemePack(remoteUrl: string) {
+        return await postJson<ICommon.IThemePack | null>(
+            "/api/theme/install-remote",
+            { url: remoteUrl },
+        );
+    },
+    replaceAlias(rawText: string) {
+        return rawText;
     },
 };
 
@@ -308,6 +504,23 @@ export function installWebBridge() {
     w["@shared/service-manager"] = serviceManagerMod;
     w["@shared/global-context"] = globalContextMod;
     w["@shared/utils"] = utilsMod;
+    // 命令通道：浏览器里没有多窗口，命令只在页内流转
+    w["@shared/message-bus/main"] = messageBus;
+    // 全局快捷键：浏览器没有系统级快捷键，只有页内快捷键
+    w["@shared/short-cut"] = {
+        registerGlobalShortCut: (): void => undefined,
+        unregisterGlobalShortCut: (): void => undefined,
+    };
+    // 主题包：CSS 由服务端托管，前端注入
+    w["@shared/themepack"] = themePackMod;
+    // 窗口拖动/缩放：浏览器里不需要
+    w["@shared/window-drag"] = {
+        dragWindow: (): void => undefined,
+    };
+    w["@shared/window-resize"] = {
+        getWindowBounds: async (): Promise<any> => null,
+        setWindowBounds: (): void => undefined,
+    };
 
     // path：只补渲染进程真正用到的那部分
     w.path = {

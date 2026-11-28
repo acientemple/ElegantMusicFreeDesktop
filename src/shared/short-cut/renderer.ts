@@ -17,8 +17,10 @@ const mod = window["@shared/short-cut" as any] as unknown as IMod;
 const originalHotkeysFilter = hotkeys.filter;
 
 hotkeys.filter = (event) => {
-    const target = event.target as HTMLElement;
-    if (target.dataset["capture"] === "true") {
+    // 事件的 target 不一定是元素（比如派发到 document 上的事件），
+    // 直接取 dataset 会抛错，导致整条快捷键链路失效
+    const target = event.target as HTMLElement | null;
+    if (target?.dataset?.["capture"] === "true") {
         return true;
     }
     return originalHotkeysFilter(event);

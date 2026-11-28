@@ -16,19 +16,22 @@ import { RepeatMode } from "@/common/constant";
 import { useQuality, useRepeatMode, useSpeed, useVolume } from "@renderer/core/track-player/hooks";
 import { appWindowUtil } from "@shared/utils/renderer";
 import { musicDetailShownStore } from "@renderer/components/MusicDetail/store";
+import { isWeb } from "@/renderer/utils/is-web";
 
 export default function Extra() {
     const repeatMode = useRepeatMode();
     const { t } = useTranslation();
+    // 桌面歌词与可视化都是**独立的桌面窗口**，浏览器里没有
+    const showWindowBtns = !isWeb();
 
     return (
         <div className="music-extra">
             <QualityBtn></QualityBtn>
             <SpeedBtn></SpeedBtn>
             <VolumeBtn></VolumeBtn>
-            <LyricBtn></LyricBtn>
+            {showWindowBtns ? <LyricBtn></LyricBtn> : null}
             <KaraokeBtn></KaraokeBtn>
-            <VisualizationBtn></VisualizationBtn>
+            {showWindowBtns ? <VisualizationBtn></VisualizationBtn> : null}
             <div
                 className="extra-btn"
                 onClick={() => {

@@ -8,6 +8,7 @@ import MusicDetail from "../MusicDetail";
 import Condition from "../Condition";
 import SearchHistory from "./widgets/SearchHistory";
 import { addSearchHistory } from "@/renderer/utils/search-history";
+import { isWeb } from "@/renderer/utils/is-web";
 import { useTranslation } from "react-i18next";
 import useAppConfig from "@/hooks/useAppConfig";
 import AppConfig from "@shared/app-config/renderer";
@@ -128,49 +129,54 @@ export default function AppHeader() {
                     <SvgAsset iconName="cog-8-tooth"></SvgAsset>
                 </div>
                 <div className="header-divider"></div>
-                <div
-                    role="button"
-                    title={t("app_header.minimode")}
-                    className="header-button"
-                    onClick={() => {
-                        appWindowUtil.setMinimodeWindow(!isMiniMode);
-                        if (!isMiniMode) {
-                            appWindowUtil.minMainWindow(true);
-                        }
-                    }}
-                >
-                    <SvgAsset iconName="picture-in-picture-line"></SvgAsset>
-                </div>
-                <div
-                    role="button"
-                    title={t("app_header.minimize")}
-                    className="header-button"
-                    onClick={() => {
-                        appWindowUtil.minMainWindow();
-                    }}
-                >
-                    <SvgAsset iconName="minus"></SvgAsset>
-                </div>
-                <div role="button" className="header-button" onClick={() => {
-                    appWindowUtil.toggleMainWindowMaximize();
-                }}>
-                    <SvgAsset iconName="square"></SvgAsset>
-                </div>
-                <div
-                    role="button"
-                    title={t("app_header.exit")}
-                    className="header-button"
-                    onClick={() => {
-                        const exitBehavior = AppConfig.getConfig("normal.closeBehavior");
-                        if (exitBehavior === "minimize") {
-                            appWindowUtil.minMainWindow(true);
-                        } else {
-                            appUtil.exitApp();
-                        }
-                    }}
-                >
-                    <SvgAsset iconName="x-mark"></SvgAsset>
-                </div>
+                {/* 迷你模式 / 最小化 / 最大化 / 关闭 都是桌面窗口控制，Web 端没有 */}
+                {isWeb() ? null : (
+                    <>
+                        <div
+                            role="button"
+                            title={t("app_header.minimode")}
+                            className="header-button"
+                            onClick={() => {
+                                appWindowUtil.setMinimodeWindow(!isMiniMode);
+                                if (!isMiniMode) {
+                                    appWindowUtil.minMainWindow(true);
+                                }
+                            }}
+                        >
+                            <SvgAsset iconName="picture-in-picture-line"></SvgAsset>
+                        </div>
+                        <div
+                            role="button"
+                            title={t("app_header.minimize")}
+                            className="header-button"
+                            onClick={() => {
+                                appWindowUtil.minMainWindow();
+                            }}
+                        >
+                            <SvgAsset iconName="minus"></SvgAsset>
+                        </div>
+                        <div role="button" className="header-button" onClick={() => {
+                            appWindowUtil.toggleMainWindowMaximize();
+                        }}>
+                            <SvgAsset iconName="square"></SvgAsset>
+                        </div>
+                        <div
+                            role="button"
+                            title={t("app_header.exit")}
+                            className="header-button"
+                            onClick={() => {
+                                const exitBehavior = AppConfig.getConfig("normal.closeBehavior");
+                                if (exitBehavior === "minimize") {
+                                    appWindowUtil.minMainWindow(true);
+                                } else {
+                                    appUtil.exitApp();
+                                }
+                            }}
+                        >
+                            <SvgAsset iconName="x-mark"></SvgAsset>
+                        </div>
+                    </>
+                )}
             </div>
         </div>
     );

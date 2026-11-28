@@ -98,6 +98,11 @@ export const webConfig: Configuration = {
                 __dirname,
                 "../src/web/stubs/electron-log-renderer.ts",
             ),
+            // 本地音乐要扫磁盘 + chokidar 监听，浏览器里没有
+            "@renderer/core/local-music$": path.join(
+                __dirname,
+                "../src/web/stubs/local-music.ts",
+            ),
             "@": path.join(__dirname, "../src"),
             "@renderer": path.join(__dirname, "../src/renderer"),
             "@shared": path.join(__dirname, "../src/shared"),
