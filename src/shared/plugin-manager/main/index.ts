@@ -46,6 +46,14 @@ class PluginManager {
         return this._plugins;
     }
 
+    /**
+     * 给渲染进程用的插件视图（只有平台、hash、路径和各个方法名）。
+     * Web 版服务端没有窗口可推送，这个视图由 HTTP 接口直接返回。
+     */
+    public get delegates() {
+        return this.clonedPlugins;
+    }
+
     public set plugins(newPlugins: Plugin[]) {
         this._plugins = newPlugins;
         this.clonedPlugins = newPlugins.map((p) => {
@@ -174,7 +182,7 @@ class PluginManager {
     }
 
     // 调用某个插件的方法
-    private callPluginMethod({
+    public callPluginMethod({
         hash,
         platform,
         method,
