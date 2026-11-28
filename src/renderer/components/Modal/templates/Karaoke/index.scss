@@ -1,7 +1,8 @@
 .karaoke-container {
     position: fixed;
     inset: 0;
-    z-index: 999;
+    // 与 zIndexLevels.karaoke 保持一致：必须高于顶栏(2000)与播放条(4000)
+    z-index: 10010;
     display: flex;
     flex-direction: column;
     background: linear-gradient(
