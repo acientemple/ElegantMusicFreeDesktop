@@ -5,7 +5,7 @@
 
 import { getMediaPrimaryKey } from "@/common/media-util";
 import Store from "@/common/store";
-import musicSheetDB from "@/renderer/core/db/music-sheet-db";
+import songStore from "@renderer/core/db/song-store";
 
 export type IMetaField = "title" | "artist" | "album";
 
@@ -27,7 +27,7 @@ function notify() {
 /** 启动时把覆盖信息读进内存 */
 export async function setupMusicMeta() {
     try {
-        const all = await musicSheetDB.musicMeta.toArray();
+        const all = await songStore.meta.getAll();
         metaMap.clear();
         all.forEach((item) => {
             metaMap.set(getMediaPrimaryKey(item), item);
@@ -105,7 +105,7 @@ export async function setMusicMeta(
         await clearMusicMeta(musicItem);
         return;
     }
-    await musicSheetDB.musicMeta.put(merged);
+    await songStore.meta.put(merged);
     metaMap.set(key, merged);
     notify();
 }
@@ -113,7 +113,7 @@ export async function setMusicMeta(
 /** 恢复默认信息 */
 export async function clearMusicMeta(musicItem: IMusic.IMusicItem) {
     const key = getMediaPrimaryKey(musicItem);
-    await musicSheetDB.musicMeta.delete([musicItem.platform, musicItem.id]);
+    await songStore.meta.remove(musicItem.platform, musicItem.id);
     metaMap.delete(key);
     notify();
 }

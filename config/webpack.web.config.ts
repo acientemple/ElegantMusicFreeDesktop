@@ -78,14 +78,29 @@ export const webConfig: Configuration = {
     resolve: {
         extensions: [".js", ".ts", ".jsx", ".tsx", ".css", ".scss"],
         alias: {
-            "@": path.join(__dirname, "../src"),
-            "@renderer": path.join(__dirname, "../src/renderer"),
-            "@shared": path.join(__dirname, "../src/shared"),
+            /**
+             * 顺序有讲究：`resolve.alias` 是**按键的先后顺序**做匹配的，
+             * 一旦 `@renderer` 这个前缀先命中，后面的精确别名就永远不会生效。
+             * 所以带 `$` 的精确匹配必须排在前面。
+             */
+            // 歌单仓储：桌面版是本地 Dexie，Web 版走服务端
+            "@renderer/core/music-sheet/backend$": path.join(
+                __dirname,
+                "../src/renderer/core/music-sheet/backend/http.ts",
+            ),
+            // 歌曲附属数据（覆盖信息 / MV / 时长 / 歌曲详情）
+            "@renderer/core/db/song-store$": path.join(
+                __dirname,
+                "../src/renderer/core/db/song-store-http.ts",
+            ),
             // 浏览器里没有 electron-log，改用 Web 版替身
             "electron-log/renderer": path.join(
                 __dirname,
                 "../src/web/stubs/electron-log-renderer.ts",
             ),
+            "@": path.join(__dirname, "../src"),
+            "@renderer": path.join(__dirname, "../src/renderer"),
+            "@shared": path.join(__dirname, "../src/shared"),
         },
         // 浏览器里用不到 Node 内置模块，明确报错比静默打包进去好
         fallback: {

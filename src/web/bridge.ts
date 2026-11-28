@@ -14,34 +14,8 @@
  */
 
 import type { IAppConfig } from "@/types/app-config";
+import { getJson, postJson } from "@/common/http-request";
 import { ServiceName } from "@shared/service-manager/common";
-
-/*#region HTTP 小工具 -------------------------------------------*/
-
-async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
-    const response = await fetch(path, init);
-    let payload: any = null;
-    try {
-        payload = await response.json();
-    } catch {
-        payload = null;
-    }
-    if (!response.ok) {
-        throw new Error(
-            payload?.error ??
-                `${response.status} ${response.statusText} (${path})`,
-        );
-    }
-    return payload as T;
-}
-
-function postJson<T>(path: string, body?: unknown): Promise<T> {
-    return requestJson<T>(path, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body ?? {}),
-    });
-}
 
 /*#endregion*/
 
@@ -64,7 +38,7 @@ function notifyConfig(patch: IAppConfig) {
 
 const appConfigMod = {
     async syncConfig(): Promise<IAppConfig> {
-        configSnapshot = await requestJson<IAppConfig>("/api/config");
+        configSnapshot = await getJson<IAppConfig>("/api/config");
         return configSnapshot;
     },
     setConfig(config: IAppConfig) {
@@ -110,16 +84,16 @@ function pickLanguage(available: string[]): string {
 
 async function loadLangContent(lang: string): Promise<any> {
     // 语言包里有 $alias 的话指向另一份语言包，跟着跳一次
-    const content = await requestJson<any>(`/lang/${lang}.json`);
+    const content = await getJson<any>(`/lang/${lang}.json`);
     if (content?.["$alias"]) {
-        return requestJson<any>(`/lang/${content["$alias"]}.json`);
+        return getJson<any>(`/lang/${content["$alias"]}.json`);
     }
     return content;
 }
 
 const i18nMod = {
     async setupLang() {
-        const { langs } = await requestJson<{ langs: string[] }>(
+        const { langs } = await getJson<{ langs: string[] }>(
             "/api/i18n/langs",
         );
         const available = langs?.length ? langs : ["zh-CN"];
@@ -144,7 +118,7 @@ let pluginUpdatedCallback:
 let pluginSnapshot = "";
 
 async function fetchPlugins(): Promise<IPlugin.IPluginDelegate[]> {
-    const plugins = await requestJson<IPlugin.IPluginDelegate[]>(
+    const plugins = await getJson<IPlugin.IPluginDelegate[]>(
         "/api/plugins",
     );
     const snapshot = JSON.stringify(plugins);
@@ -353,7 +327,7 @@ export function installWebBridge() {
     };
 
     // 全局上下文：异步补上真实版本号
-    requestJson<any>("/api/global-context")
+    getJson<any>("/api/global-context")
         .then((ctx) => {
             globalContext = ctx;
         })

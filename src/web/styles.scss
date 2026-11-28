@@ -41,6 +41,15 @@ body {
     height: 100%;
 }
 
+/* 主体：左侧歌单栏 + 右侧列表 */
+
+.web-main {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+}
+
 /* 顶栏 */
 
 .web-header {
@@ -188,6 +197,23 @@ body {
     flex: none;
 }
 
+.web-list-add {
+    height: 28px;
+    padding: 0 12px;
+    font-size: 12px;
+    flex: none;
+    border-radius: 6px;
+    border: 1px solid var(--borderColor);
+    background: transparent;
+    color: var(--textColor);
+    cursor: pointer;
+}
+
+.web-list-add:hover {
+    border-color: var(--primaryColor);
+    color: var(--primaryColor);
+}
+
 .web-load-more {
     display: block;
     margin: 16px auto 0;
@@ -296,4 +322,170 @@ body {
     flex: 1;
     min-width: 80px;
     accent-color: var(--primaryColor);
+}
+
+/* 歌单侧栏 */
+
+.web-sheets {
+    width: 280px;
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    padding: 12px;
+    background: var(--backgroundColor2);
+    border-right: 1px solid var(--borderColor);
+}
+
+.web-sheets-title {
+    font-weight: 600;
+    margin-bottom: 10px;
+}
+
+.web-sheets-list {
+    flex: none;
+    max-height: 30%;
+    overflow-y: auto;
+}
+
+.web-sheet-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.web-sheet-item:hover {
+    background: var(--listHoverColor);
+}
+
+.web-sheet-item.active {
+    background: var(--listHoverColor);
+    color: var(--primaryColor);
+}
+
+.web-sheet-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.web-sheet-count {
+    flex: none;
+    font-size: 12px;
+    color: var(--textColor2);
+}
+
+.web-sheets-create {
+    display: flex;
+    gap: 8px;
+    margin: 10px 0;
+    flex: none;
+}
+
+.web-sheet-input {
+    flex: 1;
+    min-width: 0;
+    height: 32px;
+    padding: 0 10px;
+    border-radius: 6px;
+    border: 1px solid var(--borderColor);
+    background: var(--backgroundColor);
+    color: var(--textColor);
+    outline: none;
+}
+
+.web-sheet-input:focus {
+    border-color: var(--primaryColor);
+}
+
+.web-sheet-add {
+    height: 32px;
+    padding: 0 12px;
+    border-radius: 6px;
+    border: none;
+    background: var(--primaryColor);
+    color: #16181d;
+    cursor: pointer;
+    flex: none;
+}
+
+.web-sheet-detail {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    border-top: 1px solid var(--borderColor);
+    padding-top: 10px;
+}
+
+.web-sheet-detail-title {
+    font-weight: 600;
+    margin-bottom: 8px;
+}
+
+.web-sheet-song {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 4px;
+    border-radius: 4px;
+}
+
+.web-sheet-song:hover {
+    background: var(--listHoverColor);
+}
+
+.web-sheet-song-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13px;
+}
+
+.web-sheet-song-artist {
+    width: 72px;
+    flex: none;
+    font-size: 12px;
+    color: var(--textColor2);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.web-sheet-song-duration {
+    width: 44px;
+    flex: none;
+    font-size: 12px;
+    color: var(--textColor2);
+    text-align: right;
+}
+
+.web-sheet-song-remove {
+    width: 20px;
+    height: 20px;
+    flex: none;
+    border-radius: 50%;
+    border: none;
+    background: transparent;
+    color: var(--textColor2);
+    cursor: pointer;
+    line-height: 1;
+}
+
+.web-sheet-song-remove:hover {
+    background: var(--listHoverColor);
+    color: var(--textColor);
+}
+
+.web-sheet-empty {
+    padding: 20px 0;
+    text-align: center;
+    font-size: 12px;
+    color: var(--textColor2);
 }

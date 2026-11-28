@@ -18,16 +18,31 @@ import AppConfig from "@shared/app-config/renderer";
 import PluginManager from "@shared/plugin-manager/renderer";
 import { setupI18n } from "@shared/i18n/renderer";
 import trackPlayer from "@renderer/core/track-player";
+import MusicSheet from "@renderer/core/music-sheet";
+import { setupMusicMeta } from "@renderer/core/music-meta";
+import { setupMusicMv } from "@renderer/core/music-mv";
+import { setupMusicDuration } from "@renderer/core/music-duration";
 import { toastDuration } from "@/common/constant";
 
 import App from "./app";
+import { migrateLocalLibrary } from "./migrate";
 
 async function bootstrap() {
     // 配置先行：插件列表、默认音质这些都从配置里读
     await AppConfig.setup();
     await setupI18n();
+
+    // 把浏览器里旧的 Dexie 歌单搬到服务端（必须在读歌单之前）
+    await migrateLocalLibrary();
+
     await PluginManager.setup();
     await trackPlayer.setup();
+    await Promise.all([
+        MusicSheet.frontend.setupMusicSheets(),
+        setupMusicMeta(),
+        setupMusicMv(),
+        setupMusicDuration(),
+    ]);
 
     /**
      * 调试入口。

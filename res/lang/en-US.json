@@ -553,6 +553,9 @@
   },
   "web": {
     "search": "Search",
-    "load_more": "Load more"
+    "load_more": "Load more",
+    "add_to_sheet": "Add to sheet",
+    "no_sheet_selected": "Select or create a sheet on the left first",
+    "added_to_sheet": "Added to sheet {{sheet}}"
   }
 }

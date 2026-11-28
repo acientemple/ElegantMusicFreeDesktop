@@ -50,6 +50,7 @@ const _defaultAppConfig: IAppConfig =  {
     "download.concurrency": 5,
     "normal.musicListColumnsShown": [],
     "backup.resumeBehavior": "append",
+    "webServer.url": "",
     "normal.language": "zh-CN",
     "visualization.enabled": false,
     "visualization.effect": "random",

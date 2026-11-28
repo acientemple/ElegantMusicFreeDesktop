@@ -1,5 +1,5 @@
 import Store from "@/common/store";
-import * as backend from "../backend";
+import * as backend from "@renderer/core/music-sheet/backend";
 import defaultSheet from "../common/default-sheet";
 import { useEffect, useRef, useState } from "react";
 import { RequestStateCode, localPluginName } from "@/common/constant";

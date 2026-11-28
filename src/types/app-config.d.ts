@@ -117,6 +117,15 @@ interface _IAppConfig {
     /** 密码 */
     "backup.webdav.password": string;
 
+    /**
+     * Web 服务端地址。
+     *
+     * 桌面版仍然用本地 Dexie 存歌单，但启动时会把本地数据推到这个服务端，
+     * 好让 Web 版能用上（见 src/renderer/core/web-sync）。
+     * 留空就不推。
+     */
+    "webServer.url": string;
+
     /** 本地音乐配置 */
     "localMusic.watchDir": string[];
 

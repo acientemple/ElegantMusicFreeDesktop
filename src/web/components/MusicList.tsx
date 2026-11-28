@@ -6,6 +6,8 @@ import { secondsToDuration } from "@/common/time-util";
 interface IProps {
     musicList: IMusic.IMusicItem[];
     onPlay: (musicItem: IMusic.IMusicItem) => void;
+    /** 加入当前选中的歌单 */
+    onAddToSheet?: (musicItem: IMusic.IMusicItem) => void;
     onLoadMore: () => void;
     loading: boolean;
     hasMore: boolean;
@@ -64,6 +66,14 @@ export default function MusicList(props: IProps) {
                         >
                             {t("music_bar.play")}
                         </button>
+                        {props.onAddToSheet ? (
+                            <button
+                                className="web-list-add"
+                                onClick={() => props.onAddToSheet(musicItem)}
+                            >
+                                {t("web.add_to_sheet")}
+                            </button>
+                        ) : null}
                     </div>
                 );
             })}

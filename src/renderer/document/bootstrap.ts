@@ -25,6 +25,7 @@ import { setupMusicMeta } from "@renderer/core/music-meta";
 import { setupMusicMv } from "@renderer/core/music-mv";
 import { setupMusicDuration } from "@renderer/core/music-duration";
 import { startVisualizationService } from "@renderer/core/visualization";
+import { pushLibraryToWebServer } from "@renderer/core/web-sync";
 import { readThemeColors } from "@renderer/core/visualization/theme-colors";
 
 
@@ -60,6 +61,15 @@ export default async function () {
     setupRecentlyPlaylist();
     // 本地服务
     ServiceManager.setup();
+
+    // 把本地歌单推给 Web 服务端（配了地址才推，推不出去不影响使用）
+    pushLibraryToWebServer().then((result) => {
+        if (result.pushed) {
+            console.log(
+                `[web-sync] 已推送歌单到服务端：新增 ${result.sheetsAdded} 个歌单 / ${result.musicAdded} 首歌`,
+            );
+        }
+    });
 
     // 可视化：把播放中的音频接上分析链路（不介入播放本身）
     startVisualizationService();

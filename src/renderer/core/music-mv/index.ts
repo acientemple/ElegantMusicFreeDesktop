@@ -5,7 +5,7 @@
 
 import { getMediaPrimaryKey } from "@/common/media-util";
 import Store from "@/common/store";
-import musicSheetDB from "@/renderer/core/db/music-sheet-db";
+import songStore from "@renderer/core/db/song-store";
 
 /** 内存缓存，key 为 platform@id */
 const mvMap = new Map<string, IMusic.IMusicItem>();
@@ -23,7 +23,7 @@ function notify() {
 /** 启动时把绑定读进内存 */
 export async function setupMusicMv() {
     try {
-        const all = await musicSheetDB.musicMv.toArray();
+        const all = await songStore.mv.getAll();
         mvMap.clear();
         all.forEach((item) => {
             mvMap.set(getMediaPrimaryKey(item), item.mv);
@@ -55,7 +55,7 @@ export async function setMusicMv(
     mv: IMusic.IMusicItem,
 ) {
     const key = getMediaPrimaryKey(musicItem);
-    await musicSheetDB.musicMv.put({
+    await songStore.mv.put({
         platform: musicItem.platform,
         id: musicItem.id,
         mv,
@@ -67,7 +67,7 @@ export async function setMusicMv(
 /** 不再用 MV */
 export async function clearMusicMv(musicItem: IMusic.IMusicItem) {
     const key = getMediaPrimaryKey(musicItem);
-    await musicSheetDB.musicMv.delete([musicItem.platform, musicItem.id]);
+    await songStore.mv.remove(musicItem.platform, musicItem.id);
     mvMap.delete(key);
     notify();
 }

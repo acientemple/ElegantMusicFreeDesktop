@@ -9,7 +9,7 @@
 
 import { getMediaPrimaryKey } from "@/common/media-util";
 import Store from "@/common/store";
-import musicSheetDB from "@/renderer/core/db/music-sheet-db";
+import songStore from "@renderer/core/db/song-store";
 import { normalizeDuration } from "@/common/duration-util";
 
 export { normalizeDuration };
@@ -35,7 +35,7 @@ function notify() {
 /** 启动时把校正过的时长读进内存 */
 export async function setupMusicDuration() {
     try {
-        const all = await musicSheetDB.musicDuration.toArray();
+        const all = await songStore.duration.getAll();
         durationMap.clear();
         all.forEach((item) => {
             durationMap.set(getMediaPrimaryKey(item), item.duration);
@@ -76,7 +76,7 @@ export async function setVerifiedDuration(
         return;
     }
     try {
-        await musicSheetDB.musicDuration.put({
+        await songStore.duration.put({
             platform: musicItem.platform,
             id: musicItem.id,
             duration: normalized,
@@ -92,7 +92,7 @@ export async function setVerifiedDuration(
 export async function clearVerifiedDuration(musicItem: IMusic.IMusicItem) {
     const key = getMediaPrimaryKey(musicItem);
     try {
-        await musicSheetDB.musicDuration.delete([musicItem.platform, musicItem.id]);
+        await songStore.duration.remove(musicItem.platform, musicItem.id);
     } catch (e) {
         console.log(e);
     }

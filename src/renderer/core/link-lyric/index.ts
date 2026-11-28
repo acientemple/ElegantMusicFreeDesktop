@@ -4,7 +4,7 @@ import {
     setInternalData,
 } from "@/common/media-util";
 import { LRUCache } from "lru-cache";
-import musicSheetDB from "../db/music-sheet-db";
+import songStore from "../db/song-store";
 import PluginManager from "@shared/plugin-manager/renderer";
 
 const linkLyricCache = new LRUCache({
@@ -41,17 +41,12 @@ export async function linkLyric(
     linkLyricCache.set(fromPk, filteredMusicItem);
 
     try {
-        await musicSheetDB.transaction("rw", musicSheetDB.musicStore, async () => {
-            const musicItem = await musicSheetDB.musicStore.get([
-                from.platform,
-                from.id,
-            ]);
-            if (musicItem) {
-                await musicSheetDB.musicStore.put(
-                    setInternalData(musicItem, linkLyricKey, filteredMusicItem, true),
-                );
-            }
-        });
+        const musicItem = await songStore.music.get(from.platform, from.id);
+        if (musicItem) {
+            await songStore.music.put(
+                setInternalData(musicItem, linkLyricKey, filteredMusicItem, true),
+            );
+        }
     } catch (e) {
         console.log(e);
     }
@@ -65,25 +60,18 @@ export async function unlinkLyric(musicItem: IMusic.IMusicItem) {
     }
 
     try {
-        await musicSheetDB.transaction("rw", musicSheetDB.musicStore, async () => {
-            const dbMusicItem = await musicSheetDB.musicStore.get([
-                musicItem.platform,
-                musicItem.id,
-            ]);
-            if (dbMusicItem) {
-                await musicSheetDB.musicStore.put(
-                    setInternalData(dbMusicItem, linkLyricKey, undefined, true),
-                );
-                await musicSheetDB.musicStore.put(
-                    setInternalData(
-                        dbMusicItem,
-                        linkLyricTextKey,
-                        undefined,
-                        true,
-                    ),
-                );
-            }
-        });
+        const dbMusicItem = await songStore.music.get(
+            musicItem.platform,
+            musicItem.id,
+        );
+        if (dbMusicItem) {
+            await songStore.music.put(
+                setInternalData(dbMusicItem, linkLyricKey, undefined, true),
+            );
+            await songStore.music.put(
+                setInternalData(dbMusicItem, linkLyricTextKey, undefined, true),
+            );
+        }
     } catch {}
 }
 
@@ -96,17 +84,12 @@ export async function linkLyricText(
     linkLyricTextCache.set(fromPk, text);
 
     try {
-        await musicSheetDB.transaction("rw", musicSheetDB.musicStore, async () => {
-            const musicItem = await musicSheetDB.musicStore.get([
-                from.platform,
-                from.id,
-            ]);
-            if (musicItem) {
-                await musicSheetDB.musicStore.put(
-                    setInternalData(musicItem, linkLyricTextKey, text, true),
-                );
-            }
-        });
+        const musicItem = await songStore.music.get(from.platform, from.id);
+        if (musicItem) {
+            await songStore.music.put(
+                setInternalData(musicItem, linkLyricTextKey, text, true),
+            );
+        }
     } catch (e) {
         console.log(e);
     }
@@ -123,25 +106,19 @@ export async function getLinkedLyricText(
         return cached;
     }
     try {
-        const result = await musicSheetDB.transaction(
-            "r",
-            musicSheetDB.musicStore,
-            async () => {
-                const dbMusicItem = await musicSheetDB.musicStore.get([
-                    musicItem.platform,
-                    musicItem.id,
-                ]);
-                if (dbMusicItem) {
-                    return getInternalData<
-                        Record<typeof linkLyricTextKey, ILinkedLyricText>,
-                        typeof linkLyricTextKey
-                    >(dbMusicItem, linkLyricTextKey);
-                }
-            },
+        const dbMusicItem = await songStore.music.get(
+            musicItem.platform,
+            musicItem.id,
         );
-        if (result) {
-            linkLyricTextCache.set(pk, result);
-            return result;
+        if (dbMusicItem) {
+            const result = getInternalData<
+                Record<typeof linkLyricTextKey, ILinkedLyricText>,
+                typeof linkLyricTextKey
+            >(dbMusicItem, linkLyricTextKey);
+            if (result) {
+                linkLyricTextCache.set(pk, result);
+                return result;
+            }
         }
     } catch (e) {
         console.log(e);
@@ -158,23 +135,16 @@ export async function getLinkedLyric(musicItem: IMusic.IMusicItem) {
         return cachedItem as IMusic.IMusicItem;
     }
     try {
-        const result = await musicSheetDB.transaction(
-            "r",
-            musicSheetDB.musicStore,
-            async () => {
-                const dbMusicItem = await musicSheetDB.musicStore.get([
-                    musicItem.platform,
-                    musicItem.id,
-                ]);
-                if (dbMusicItem) {
-                    const linkedLyric = getInternalData(dbMusicItem, linkLyricKey);
-                    return linkedLyric;
-                }
-            },
+        const dbMusicItem = await songStore.music.get(
+            musicItem.platform,
+            musicItem.id,
         );
-        if (result) {
-            linkLyricCache.set(pk, result);
-            return result;
+        if (dbMusicItem) {
+            const linkedLyric = getInternalData(dbMusicItem, linkLyricKey);
+            if (linkedLyric) {
+                linkLyricCache.set(pk, linkedLyric);
+                return linkedLyric;
+            }
         }
     } catch (e) {
         console.log(e);

@@ -6,10 +6,12 @@ import PluginManager, {
     useSupportedPlugin,
 } from "@shared/plugin-manager/renderer";
 import trackPlayer from "@renderer/core/track-player";
+import MusicSheet from "@renderer/core/music-sheet";
 
 import MusicList from "./components/MusicList";
 import PlayerBar from "./components/PlayerBar";
 import SearchBar from "./components/SearchBar";
+import SheetPanel from "./components/SheetPanel";
 
 export default function App() {
     const { t } = useTranslation();
@@ -21,6 +23,10 @@ export default function App() {
     const [searching, setSearching] = useState(false);
     const [isEnd, setIsEnd] = useState(false);
     const [page, setPage] = useState(1);
+
+    /** 当前选中的歌单，搜索结果「加入歌单」往这里加 */
+    const [sheetId, setSheetId] = useState("");
+    const allSheets = MusicSheet.frontend.useAllSheets();
 
     /** 当前这次搜索的关键词，用来丢弃过时响应 */
     const queryRef = useRef("");
@@ -104,6 +110,27 @@ export default function App() {
         [results, t],
     );
 
+    const onAddToSheet = useCallback(
+        async (musicItem: IMusic.IMusicItem) => {
+            if (!sheetId) {
+                toast.error(t("web.no_sheet_selected"));
+                return;
+            }
+            try {
+                await MusicSheet.frontend.addMusicToSheet(musicItem, sheetId);
+                toast.success(
+                    t("web.added_to_sheet", {
+                        sheet:
+                            allSheets.find((it) => it.id === sheetId)?.title ?? "",
+                    }),
+                );
+            } catch (e: any) {
+                toast.error(`${t("web.add_to_sheet")}：${e?.message ?? e}`);
+            }
+        },
+        [allSheets, sheetId, t],
+    );
+
     const pluginOptions = useMemo(
         () =>
             searchPlugins.map((it) => ({
@@ -136,15 +163,20 @@ export default function App() {
                 </select>
             </header>
 
-            <main className="web-body">
-                <MusicList
-                    musicList={results}
-                    onPlay={onPlay}
-                    onLoadMore={onLoadMore}
-                    loading={searching}
-                    hasMore={!isEnd}
-                ></MusicList>
-            </main>
+            <div className="web-main">
+                <SheetPanel sheetId={sheetId} onSelect={setSheetId}></SheetPanel>
+
+                <main className="web-body">
+                    <MusicList
+                        musicList={results}
+                        onPlay={onPlay}
+                        onAddToSheet={onAddToSheet}
+                        onLoadMore={onLoadMore}
+                        loading={searching}
+                        hasMore={!isEnd}
+                    ></MusicList>
+                </main>
+            </div>
 
             <PlayerBar></PlayerBar>
         </div>
