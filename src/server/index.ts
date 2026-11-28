@@ -23,6 +23,17 @@ import { handleProxyRequest } from "./proxy.ts";
 import { readBody, sendJson } from "./http-util";
 import { LibraryStore } from "./library/store";
 import { handleLibraryRequest } from "./library/routes";
+import {
+    getCurrentTheme,
+    getThemeCss,
+    getThemeIframe,
+    installRemoteThemePack,
+    listThemePacks,
+    readThemeFile,
+    seedBuiltinThemes,
+    selectTheme,
+    uninstallThemePack,
+} from "./theme";
 
 const port = Number(process.env.PORT || 8787);
 const host = process.env.HOST || "0.0.0.0";
@@ -157,6 +168,7 @@ async function seedPluginsFromDesktop() {
 async function setupRuntime() {
     await AppConfig.setup(fakeWindowManager);
     await seedPluginsFromDesktop();
+    await seedBuiltinThemes();
     await PluginManager.setup(fakeWindowManager);
     await PluginManager.loadAllPlugins();
     console.log(
@@ -276,6 +288,85 @@ const server = http.createServer(async (req, res) => {
                 console.error("[server] 调用插件方法失败:", e);
                 sendJson(res, { error: String(e?.message || e) }, 500);
             }
+            return;
+        }
+
+        /* 主题包 */
+        if (pathname === "/api/theme/list" && req.method === "GET") {
+            sendJson(res, await listThemePacks());
+            return;
+        }
+        if (pathname === "/api/theme/current" && req.method === "GET") {
+            sendJson(res, await getCurrentTheme());
+            return;
+        }
+        if (pathname === "/api/theme/select" && req.method === "POST") {
+            const { hash } = JSON.parse((await readBody(req)) || "{}");
+            sendJson(res, await selectTheme(hash ?? null));
+            return;
+        }
+        if (pathname === "/api/theme/css" && req.method === "GET") {
+            const hash = url.searchParams.get("hash") ?? "";
+            const css = await getThemeCss(hash);
+            if (css === null) {
+                sendJson(res, { error: "theme not found" }, 404);
+                return;
+            }
+            res.writeHead(200, {
+                "Content-Type": "text/css; charset=utf-8",
+                "Cache-Control": "no-cache",
+            });
+            res.end(css);
+            return;
+        }
+        if (pathname === "/api/theme/iframe" && req.method === "GET") {
+            const hash = url.searchParams.get("hash") ?? "";
+            const name = url.searchParams.get("name") ?? "";
+            const html = await getThemeIframe(hash, name);
+            if (html === null) {
+                sendJson(res, { error: "theme file not found" }, 404);
+                return;
+            }
+            res.writeHead(200, {
+                "Content-Type": "text/html; charset=utf-8",
+                "Cache-Control": "no-cache",
+            });
+            res.end(html);
+            return;
+        }
+        if (pathname === "/api/theme/file" && req.method === "GET") {
+            const hash = url.searchParams.get("hash") ?? "";
+            const name = url.searchParams.get("name") ?? "";
+            const file = await readThemeFile(hash, name);
+            if (!file) {
+                sendJson(res, { error: "theme file not found" }, 404);
+                return;
+            }
+            res.writeHead(200, {
+                "Content-Type":
+                    mimeTypes[file.ext] || "application/octet-stream",
+                "Content-Length": file.content.length,
+                "Cache-Control": "no-cache",
+            });
+            res.end(file.content);
+            return;
+        }
+        if (pathname === "/api/theme/install-remote" && req.method === "POST") {
+            const { url: themeUrl } = JSON.parse((await readBody(req)) || "{}");
+            if (!themeUrl) {
+                sendJson(res, { error: "missing url" }, 400);
+                return;
+            }
+            try {
+                sendJson(res, await installRemoteThemePack(themeUrl));
+            } catch (e: any) {
+                sendJson(res, { error: String(e?.message || e) }, 500);
+            }
+            return;
+        }
+        if (pathname === "/api/theme/uninstall" && req.method === "POST") {
+            const { hash } = JSON.parse((await readBody(req)) || "{}");
+            sendJson(res, { ok: await uninstallThemePack(hash ?? "") });
             return;
         }
 

@@ -417,27 +417,100 @@ function pickFiles(accept: string): Promise<File[]> {
 
 /**
  * 主题包在桌面版是磁盘上的目录（config.json + index.css）。
- * Web 版的主题包由服务端托管，前端只负责把 CSS 注进页面。
+ * Web 版的主题包由服务端托管，前端只负责把 CSS 注进页面、
+ * 以及按需挂 iframe。
  */
 const themeNodeId = "themepack-node";
+
+/** 主题包可以往这些容器里塞 iframe（与桌面版一致） */
+const themeIframeSlots = [
+    "app",
+    "header",
+    "body",
+    "music-bar",
+    "side-bar",
+    "page",
+] as const;
+
+/** 当前挂着的 iframe，切换主题时先摘掉 */
+const mountedIframes = new Map<string, HTMLIFrameElement>();
+
+/** 主题包里的 `@/xxx` → 服务端的文件接口 */
+function themeAliasUrl(hash: string, rawPath: string) {
+    const name = rawPath.replace(/^@\//, "");
+    return `/api/theme/iframe?hash=${encodeURIComponent(
+        hash,
+    )}&name=${encodeURIComponent(name)}`;
+}
+
+/** 把主题的 iframe 挂到对应容器上 */
+function mountThemeIframes(themePack: ICommon.IThemePack) {
+    // 先摘掉旧的
+    mountedIframes.forEach((node) => node.remove());
+    mountedIframes.clear();
+
+    const hash = themePack.hash;
+    if (!hash || !themePack.iframe) {
+        return;
+    }
+    for (const slot of themeIframeSlots) {
+        const source = themePack.iframe[slot];
+        if (!source) {
+            continue;
+        }
+        const container = document.querySelector(`.${slot}-container`);
+        if (!container) {
+            continue;
+        }
+        const iframe = document.createElement("iframe");
+        iframe.scrolling = "no";
+        iframe.setAttribute("frameborder", "0");
+        iframe.src = source.startsWith("http")
+            ? source
+            : themeAliasUrl(hash, source);
+        container.prepend(iframe);
+        mountedIframes.set(slot, iframe);
+    }
+}
+
+/** 摘掉所有 iframe */
+function unmountThemeIframes() {
+    mountedIframes.forEach((node) => node.remove());
+    mountedIframes.clear();
+}
 
 const themePackMod = {
     async selectTheme(themePack: ICommon.IThemePack | null) {
         const themeNode = document.querySelector(`#${themeNodeId}`);
-        if (!themeNode) {
-            return;
-        }
         if (!themePack) {
-            themeNode.innerHTML = "";
+            if (themeNode) {
+                themeNode.innerHTML = "";
+            }
+            unmountThemeIframes();
+            await postJson("/api/theme/select", { hash: null }).catch(
+                () => undefined,
+            );
             return;
         }
+        // 服务端记一份「当前选中的是哪个主题」
+        await postJson("/api/theme/select", {
+            hash: themePack.hash,
+        }).catch(() => undefined);
         try {
-            const css = await getJson<string>(
-                `/api/theme/css?hash=${encodeURIComponent(themePack.hash)}`,
+            // CSS 是纯文本，不是 JSON
+            const resp = await fetch(
+                `/api/theme/css?hash=${encodeURIComponent(themePack.hash ?? "")}`,
             );
-            themeNode.innerHTML = css ?? "";
+            const css = resp.ok ? await resp.text() : "";
+            if (themeNode) {
+                themeNode.innerHTML = css;
+            }
+            mountThemeIframes(themePack);
         } catch {
-            themeNode.innerHTML = "";
+            if (themeNode) {
+                themeNode.innerHTML = "";
+            }
+            unmountThemeIframes();
         }
     },
     async initCurrentTheme() {
@@ -457,10 +530,12 @@ const themePackMod = {
         }
     },
     async installThemePack() {
-        throw new Error("Web 版暂不支持安装本地主题包");
+        throw new Error("Web 版不支持安装本地主题包");
     },
-    async uninstallThemePack() {
-        throw new Error("Web 版暂不支持卸载本地主题包");
+    async uninstallThemePack(themePack: ICommon.IThemePack) {
+        await postJson("/api/theme/uninstall", {
+            hash: themePack.hash,
+        });
     },
     async installRemoteThemePack(remoteUrl: string) {
         return await postJson<ICommon.IThemePack | null>(
