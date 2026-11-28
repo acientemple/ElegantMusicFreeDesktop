@@ -550,5 +550,12 @@
     "how_to_submit_new_theme": "💡如何提交新主題: 主題市場中的主題與 <Github>MusicFreeThemePacks</Github> 倉庫同步，如果需要提交新主題請直接提PR。",
     "load_remote_theme_error": "出錯啦...",
     "invalid_theme": "主題無效: {{reason}}"
+  },
+  "web": {
+    "search": "搜尋",
+    "load_more": "載入更多",
+    "add_to_sheet": "加入歌單",
+    "no_sheet_selected": "請先在左側選擇或新建一個歌單",
+    "added_to_sheet": "已加入歌單「{{sheet}}」"
   }
 }

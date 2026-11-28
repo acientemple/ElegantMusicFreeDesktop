@@ -550,5 +550,12 @@
     "how_to_submit_new_theme": "💡How to submit a new theme: The themes in the theme marketplace are synchronized with the <Github>MusicFreeThemePacks</Github> repository. If you need to submit a new theme, please make a pull request directly.",
     "load_remote_theme_error": "An error occurred...",
     "invalid_theme": "Invalid theme: {{reason}}"
+  },
+  "web": {
+    "search": "Search",
+    "load_more": "Load more",
+    "add_to_sheet": "Add to sheet",
+    "no_sheet_selected": "Select or create a sheet on the left first",
+    "added_to_sheet": "Added to sheet {{sheet}}"
   }
 }
