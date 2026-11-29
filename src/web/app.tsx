@@ -16,6 +16,7 @@ import PanelComponent from "@renderer/components/Panel";
 
 import VisualizationOverlay from "./components/VisualizationOverlay";
 import InstallPrompt from "./components/InstallPrompt";
+import MobileNav from "./components/MobileNav";
 
 import "@renderer/app.scss";
 
@@ -39,6 +40,11 @@ export default function App() {
              * 只有加到主屏才是全屏 App，而且有存储豁免。
              */}
             <InstallPrompt></InstallPrompt>
+            {/**
+             * 移动端导航：底部 Tab 栏 + 抽屉侧栏。
+             * 宽屏时组件自己不渲染任何东西。
+             */}
+            <MobileNav></MobileNav>
         </div>
     );
 }

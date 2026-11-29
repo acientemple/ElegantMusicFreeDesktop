@@ -31,6 +31,9 @@
     --shadowColor: rgba(0, 0, 0, 0.45);
     --placeholderColor: #23262e;
 
+    /* 移动端底部 Tab 栏的高度（页面主体靠它留出空间） */
+    --appMobileTabBarHeight: 56px;
+
     font-size: 13px;
     color: var(--textColor);
 }
@@ -55,3 +58,123 @@ body {
 
 /* 桌面版顶栏右上角有「最小化 / 最大化 / 关闭」这类窗口按钮，
    浏览器里没有意义，隐藏掉（详见 Header 组件里的 isWeb 判断）。 */
+
+/* ── 移动端布局 ─────────────────────────────────────────────
+ *
+ * 断点与 `src/web/mobile.ts` 的 MOBILE_BREAKPOINT 必须一致，
+ * 否则会出现「CSS 已经切成移动端、JS 还按桌面版跑」的错位。
+ *
+ * 窄屏下的三处主要改动：
+ *
+ * 1. **侧栏收进抽屉**——页面里那个侧栏用 CSS 藏起来，
+ *    可见的那份由 `MobileNav` 用 portal 挂在 body 上。
+ * 2. **播放条压缩**——歌曲信息改成弹性宽度，
+ *    只保留「音量 / 播放列表」两个按钮。
+ * 3. **底部留出 Tab 栏的空间**。
+ *
+ * **选择器一律加 `html` 前缀**：样式是用 style-loader 注入的，
+ * 注入顺序等于模块 import 顺序——桌面版的组件样式（比如 Header 的
+ * `.logo { display: flex }`）是在网页版样式**之后**注入的，
+ * 同特异性的规则谁后谁赢。加一层 `html` 把特异性抬到 (0,3,1)，
+ * 就一定压得住。
+ */
+@media (max-width: 767px) {
+    /* 页面主体：给底部 Tab 栏让位 */
+    html .app-container {
+        padding-bottom: calc(var(--appMobileTabBarHeight) + env(safe-area-inset-bottom));
+    }
+
+    /* 页面里那个侧栏藏起来（抽屉里另有一份，见 MobileNav） */
+    html .body-container > .side-bar-container {
+        display: none;
+    }
+
+    /* 顶栏：logo 太占地方，换成菜单按钮；搜索框占满剩余宽度 */
+    html .header-container {
+        padding-left: 48px;
+
+        & .left-part {
+            flex: 1;
+            min-width: 0;
+
+            & .logo {
+                display: none;
+            }
+
+            & .header-search {
+                flex: 1;
+                min-width: 0;
+                margin-left: 0;
+            }
+        }
+    }
+
+    /* 页面左右留白收窄 */
+    html .page-container {
+        padding-left: 0.75rem;
+        padding-right: 0.75rem;
+    }
+
+    /* 播放条：歌曲信息改成弹性宽度 */
+    html .music-bar-container {
+        height: 56px;
+
+        & .music-info-outer-container {
+            width: auto;
+            flex: 1;
+            min-width: 0;
+        }
+
+        & .music-info-container {
+            width: auto;
+            flex: 1;
+            min-width: 0;
+
+            & .music-info {
+                width: auto;
+                flex: 1;
+                min-width: 0;
+            }
+        }
+
+        /* 播放控制：按钮小一号，间距收紧 */
+        & .music-controller {
+            margin-left: 4px;
+            flex-shrink: 0;
+
+            & .controller-btn {
+                margin-left: 4px;
+                margin-right: 4px;
+            }
+
+            & .play-or-pause {
+                width: 34px;
+                height: 34px;
+            }
+
+            & .skip {
+                width: 28px;
+                height: 28px;
+            }
+        }
+
+        /* 其他按钮：只留音量与播放列表，其余在窄屏里放不下 */
+        & .music-extra {
+            width: auto;
+            margin-right: 6px;
+
+            & .extra-btn {
+                margin-left: 8px;
+            }
+
+            & .extra-btn:not([data-role="volume"]):not([data-role="playlist"]) {
+                display: none;
+            }
+        }
+    }
+
+    /* 侧滑面板：底部要避开 Tab 栏 */
+    html .components--panel-base {
+        bottom: calc(var(--appMusicBarHeight) + var(--appMobileTabBarHeight));
+    }
+}

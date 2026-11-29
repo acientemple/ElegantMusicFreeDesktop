@@ -40,6 +40,7 @@ export default function Extra() {
             <VisualizationBtn></VisualizationBtn>
             <div
                 className="extra-btn"
+                data-role="repeat"
                 onClick={() => {
                     trackPlayer.toggleRepeatMode();
                 }}
@@ -65,6 +66,7 @@ export default function Extra() {
             </div>
             <div
                 className="extra-btn"
+                data-role="playlist"
                 title={t("media.playlist")}
                 role="button"
                 onClick={() => {
@@ -92,6 +94,7 @@ function VolumeBtn() {
     return (
         <div
             className="extra-btn"
+            data-role="volume"
             role="button"
             onMouseOver={() => {
                 setShowVolumeBubble(true);
@@ -166,6 +169,7 @@ function SpeedBtn() {
     return (
         <div
             className="extra-btn"
+            data-role="speed"
             role="button"
             onMouseOver={() => {
                 setShowSpeedBubble(true);
@@ -231,6 +235,7 @@ function QualityBtn() {
     return (
         <div
             className="extra-btn"
+            data-role="quality"
             role="button"
             onClick={() => {
                 showModal("SelectOne", {
@@ -304,6 +309,7 @@ function LyricBtn() {
                 "extra-btn": true,
                 highlight: enableDesktopLyric,
             })}
+            data-role="lyric"
             role="button"
             onClick={async () => {
                 appWindowUtil.setLyricWindow(!enableDesktopLyric);
@@ -327,6 +333,7 @@ function VisualizationBtn() {
                 "extra-btn": true,
                 highlight: enabled,
             })}
+            data-role="visualization"
             role="button"
             title={t("music_bar.visualization")}
             onClick={() => {
@@ -353,6 +360,7 @@ function KaraokeBtn() {
     return (
         <div
             className="extra-btn"
+            data-role="karaoke"
             role="button"
             title={t("music_bar.karaoke")}
             onClick={() => {

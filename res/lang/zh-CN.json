@@ -566,6 +566,12 @@
     "added_to_sheet": "已加入歌单「{{sheet}}」",
     "play_all": "播放全部",
     "install_prompt_title": "添加到主屏幕",
-    "install_prompt_desc": "点击 Safari 的「分享」按钮 → 「添加到主屏幕」，就能像本地 App 一样全屏使用"
+    "install_prompt_desc": "点击 Safari 的「分享」按钮 → 「添加到主屏幕」，就能像本地 App 一样全屏使用",
+    "mobile_tab": {
+      "search": "搜索",
+      "sheets": "歌单"
+    },
+    "mobile_menu": "菜单",
+    "mobile_drawer_title": "全部功能"
   }
 }
