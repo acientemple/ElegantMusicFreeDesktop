@@ -117,6 +117,273 @@ const NOISE_ARTIST_MARKERS = [
     /ringtone/,
 ];
 
+/* ------------------------- 境内聚合通道（GD音乐台） ------------------------- */
+
+/**
+ * GD音乐台 —— 服务在中国境内的第三方聚合 API。
+ *
+ * 为什么需要它：网易云对**搜索接口**与**取链接口**按 IP 分级风控，
+ * 境外 IP 拿到的是 -462 与 url:null（详情与歌词接口境外反而可用）。
+ * 网页版服务端部署在海外，直连网易云必然失败。
+ * 而境内聚合 API 从海外访问**不被 IP 封锁**（实测欧洲节点代理可拿到真实数据），
+ * 只有限流，因此这里配退避重试。
+ *
+ * 通道分工：
+ * - 搜索 / 取链 → GD音乐台（境内）
+ * - 补 duration / 封面 → 网易云官方详情接口（境外可用）
+ */
+const GD_API = 'https://music-api.gdstudio.xyz/api.php';
+const GD_TIMEOUT = 8000;
+// GD音乐台的限流按**频率**触发：静默约 40 秒后第一次请求必成功，
+// 紧接着连发就会 503。所以重试次数不必多，但间隔必须等够久。
+const GD_MAX_RETRY = 3;
+const GD_RETRY_DELAYS = [1500, 8000, 15000];
+// GD音乐台的搜索结果没有 duration，这里限制单次补详情的 id 数量
+const GD_DETAIL_BATCH = 50;
+// Meting 取链用 302 跳转到 music.126.net 直链
+const METING_TIMEOUT = 8000;
+
+/**
+ * 带退避重试的 GET。
+ *
+ * GD音乐台被限流时会返回 503，重试一次多半就能拿到结果。
+ */
+async function gdRequest(params) {
+    let lastError = null;
+    for (let attempt = 0; attempt <= GD_MAX_RETRY; attempt++) {
+        if (attempt > 0) {
+            await new Promise((resolve) =>
+                setTimeout(resolve, GD_RETRY_DELAYS[attempt - 1] ?? 900),
+            );
+        }
+        try {
+            const response = await axios.get(GD_API, {
+                params: params || {},
+                headers: { 'user-agent': USER_AGENT },
+                timeout: GD_TIMEOUT,
+            });
+            return response.data;
+        } catch (e) {
+            lastError = e;
+        }
+    }
+    throw lastError ?? new Error('GD音乐台请求失败');
+}
+
+/**
+ * GD音乐台搜索网易云。
+ *
+ * 返回的字段与网易云官方搜索结果**刻意保持同一套命名**（ar / al / dt），
+ * 这样下游的过滤、打分、整轨判定逻辑可以原样复用，不用写两套。
+ */
+async function gdSearch(query, limit) {
+    const data = await gdRequest({
+        types: 'search',
+        source: 'netease',
+        name: query,
+        count: limit,
+    });
+    const list = Array.isArray(data) ? data : [];
+    return list
+        .filter((it) => it && it.id && it.name)
+        .map((it) => ({
+            id: String(it.id),
+            name: String(it.name),
+            ar: (Array.isArray(it.artist) ? it.artist : [it.artist])
+                .filter(Boolean)
+                .map((name) => ({ name: String(name) })),
+            al: {
+                name: String(it.album || ''),
+                // GD音乐台只给 pic_id，而网易云封面直链需要带哈希前缀
+                // （p2.music.126.net/<picId>.jpg 实测 404），
+                // 所以封面留给 gdResolveDuration 用详情接口补
+                picUrl: '',
+            },
+            // GD音乐台的搜索结果不带时长，这里先留 0，
+            // 由 gdResolveDuration 用网易云详情接口补齐
+            dt: 0,
+        }));
+}
+
+/**
+ * 用网易云官方详情接口补 duration 与封面。
+ *
+ * 详情接口对境外 IP 是开放的（实测服务器可直接调用），
+ * 正好补上 GD音乐台搜索结果缺的那一块。
+ */
+async function gdResolveDuration(songs) {
+    const missing = songs.filter((song) => !songDurationMs(song));
+    if (!missing.length) {
+        return songs;
+    }
+    const detail = new Map();
+    for (let i = 0; i < missing.length; i += GD_DETAIL_BATCH) {
+        const chunk = missing.slice(i, i + GD_DETAIL_BATCH);
+        try {
+            const data = await request('/api/song/detail', {
+                ids: JSON.stringify(chunk.map((song) => song.id)),
+            });
+            for (const song of data?.songs || []) {
+                detail.set(String(song.id), song);
+            }
+        } catch (e) {
+            // 详情拿不到就不补，下游按「时长未知」处理
+        }
+    }
+    if (!detail.size) {
+        return songs;
+    }
+    return songs.map((song) => {
+        const raw = detail.get(String(song.id));
+        if (!raw) {
+            return song;
+        }
+        const merged = { ...song };
+        const duration = songDurationMs(raw);
+        if (duration > 0) {
+            merged.dt = duration;
+        }
+        const picUrl = raw?.al?.picUrl || raw?.album?.picUrl;
+        if (picUrl && !merged.al?.picUrl) {
+            merged.al = { ...merged.al, picUrl: toHttps(picUrl) };
+        }
+        return merged;
+    });
+}
+
+/**
+ * GD音乐台取链。
+ *
+ * 返回的 url 是 music.126.net 直链（境外可下载），
+ * 并带上 size 与 br —— 由它们反推可播秒数，
+ * 判定逻辑与官方 player/url 的 time 字段保持一致。
+ *
+ * 注意：GD音乐台的限流是**按并发**触发的（实测并发 8 个全部 503，
+ * 串行才有成功率），所以这里必须串行，且失败后要等够久。
+ * 单次请求本身就要 4~8 秒，因此不能对上百个候选逐个取链 ——
+ * 取链只用于**最终挑中的那几首**。
+ */
+async function gdFetchPlaySources(ids) {
+    const sources = new Map();
+    for (const id of ids) {
+        try {
+            const data = await gdRequest({
+                types: 'url',
+                source: 'netease',
+                id: String(id),
+                br: CHECK_BR,
+            });
+            if (!data || !data.url) {
+                continue;
+            }
+            const br = Number(data.br || 0);
+            const size = Number(data.size || 0);
+            // size 是字节、br 是 bps，可播秒数 = size * 8 / br
+            const seconds = br > 0 && size > 0 ? (size * 8) / br : 0;
+            sources.set(String(id), {
+                url: toHttps(String(data.url)),
+                br,
+                size,
+                time: Math.round(seconds * 1000),
+            });
+        } catch (e) {
+            // 这一首取不到就跳过，不影响其它
+        }
+    }
+    return sources;
+}
+
+/**
+ * Meting 取链（境内聚合，第二个备用通道）。
+ *
+ * Meting 用 302 把请求重定向到 music.126.net 直链，
+ * 所以这里只取重定向目标，不把音频内容读下来。
+ *
+ * 再配一次 HEAD 拿 content-length —— 由字节数就能判断这段音源是整轨还是试听片段：
+ * 实测 721023 字节（45 秒）是试听片段，13770754 字节（861 秒）才是整轨。
+ * 这一步极快（实测 8 个 id 总耗时 0.7 秒），比 GD音乐台的逐个取链（4~8 秒/首）快一个量级。
+ */
+async function metingFetchPlaySource(id) {
+    const response = await axios.get(
+        'https://api.injahow.cn/meting/',
+        {
+            params: { server: 'netease', type: 'url', id: String(id) },
+            timeout: METING_TIMEOUT,
+            headers: { 'user-agent': USER_AGENT },
+            // 不跟随重定向：我们要的是 Location 里的直链
+            maxRedirects: 0,
+            validateStatus: () => true,
+        },
+    );
+    const location = response?.headers?.location;
+    if (response?.status !== 302 || !location) {
+        return null;
+    }
+    const url = toHttps(String(location));
+    // 拿到字节数才能判断整轨；拿不到就只给链接（调用方按「时长未知」处理）
+    let size = 0;
+    try {
+        const head = await axios.head(url, {
+            timeout: METING_TIMEOUT,
+            headers: { 'user-agent': USER_AGENT },
+            validateStatus: () => true,
+        });
+        size = Number(head?.headers?.['content-length'] || 0);
+    } catch (e) {
+        // HEAD 失败就当没有字节数
+    }
+    // Meting 只给直链与字节数，按 128k 折算出可播秒数，
+    // 让下游的整轨判定与官方 player/url 的 time 字段口径一致。
+    // 不折算的话 time 为 0，整轨校验会被整段跳过，
+    // 45 秒的试听片段会被当成整轨发出去。
+    const time = size > 0 ? Math.round(((size * 8) / CHECK_BR) * 1000) : 0;
+    return { url, size, br: CHECK_BR, time };
+}
+
+/**
+ * 境内聚合通道取链：先试 Meting（快），再试 GD音乐台（慢但更全）。
+ *
+ * 两条都拿不到就返回空，交给上层报错。
+ */
+async function aggregatedFetchPlaySources(ids) {
+    const sources = new Map();
+    const missing = [];
+    for (const id of ids) {
+        try {
+            const meting = await metingFetchPlaySource(id);
+            if (meting?.url) {
+                sources.set(String(id), meting);
+            } else {
+                missing.push(id);
+            }
+        } catch (e) {
+            missing.push(id);
+        }
+    }
+    if (missing.length) {
+        const gd = await gdFetchPlaySources(missing);
+        for (const [id, source] of gd) {
+            sources.set(id, source);
+        }
+    }
+    return sources;
+}
+
+/**
+ * GD音乐台取词。
+ *
+ * 返回的是带时间轴的歌词，格式与网易云的 rawLrc 一致。
+ */
+async function gdFetchLyric(id) {
+    const data = await gdRequest({
+        types: 'lyric',
+        source: 'netease',
+        id: String(id),
+    });
+    const lrc = typeof data?.lyric === 'string' ? data.lyric : '';
+    return lrc;
+}
+
 // 多个搜索引擎互为备份：网易云对单个接口的风控是独立的，
 // 一个被拦（405 操作频繁 / -462）时其余的仍然能返回结果。
 // search/get 与 cloudsearch/pc 实测稳定，放在前面；
@@ -613,7 +880,32 @@ function mergeSong(base, extra) {
     return merged;
 }
 
-// 多引擎检索：先并行打前排引擎，全部失败再退到兜底引擎。
+/**
+ * 境内聚合通道（GD音乐台）检索。
+ *
+ * 只在网易云直连的四个引擎全部拿不到结果时才启用 ——
+ * 桌面端在国内，直连又快又准，没必要多打一次聚合 API。
+ *
+ * GD音乐台的限流是**按频率**触发的（实测：静默 40 秒后第一次必成功，
+ * 紧接着连续请求就会 503），所以重试要等够久，不能密集重试。
+ */
+async function searchViaAggregator(query, limit) {
+    try {
+        const songs = await gdSearch(query, limit);
+        if (!songs.length) {
+            return { ok: false, engine: 'GD音乐台', message: '限流或无结果' };
+        }
+        // GD音乐台的搜索结果没有时长，用网易云详情接口补齐
+        // （详情接口对境外 IP 是开放的），否则下游的整轨判定无从下手
+        const enriched = await gdResolveDuration(songs);
+        return { ok: true, engine: 'GD音乐台', songs: enriched, total: enriched.length };
+    } catch (e) {
+        return { ok: false, engine: 'GD音乐台', message: e?.message || String(e) };
+    }
+}
+
+// 多引擎检索：先并行打前排引擎，全部失败再退到兜底引擎，
+// 都失败则走境内聚合通道（GD音乐台）。
 async function searchMulti(query, limit, offset = 0) {
     const merged = new Map();
     const errors = [];
@@ -660,6 +952,18 @@ async function searchMulti(query, limit, offset = 0) {
         }
     }
 
+    // 网易云直连的四个引擎都没出结果时，改走境内聚合通道。
+    // 网页版服务端在海外，直连网易云必然被风控，这一步是它能独立工作的关键。
+    if (!merged.size) {
+        const aggregated = await searchViaAggregator(query, limit);
+        if (!aggregated.ok) {
+            errors.push(`${aggregated.engine}: ${aggregated.message}`);
+        } else {
+            total = Math.max(total, aggregated.total || 0);
+            collect(aggregated.songs);
+        }
+    }
+
     return {
         songs: Array.from(merged.values()),
         total,
@@ -673,12 +977,29 @@ async function fetchPlaySources(ids) {
     const sources = new Map();
     for (let i = 0; i < ids.length; i += ID_CHUNK_SIZE) {
         const chunk = ids.slice(i, i + ID_CHUNK_SIZE);
-        const data = await request('/api/song/enhance/player/url', {
-            ids: JSON.stringify(chunk),
-            br: CHECK_BR,
-        });
-        for (const item of data?.data || []) {
-            sources.set(String(item.id), item);
+        try {
+            const data = await request('/api/song/enhance/player/url', {
+                ids: JSON.stringify(chunk),
+                br: CHECK_BR,
+            });
+            for (const item of data?.data || []) {
+                sources.set(String(item.id), item);
+            }
+        } catch (e) {
+            // 这一批取不到就交给下面的聚合通道兜底
+        }
+    }
+    // 直连没给出可用链接的（境外 IP 会拿到 url: null），
+    // 改走境内聚合通道。
+    const missing = ids.filter((id) => !sources.get(String(id))?.url);
+    if (missing.length) {
+        try {
+            const aggregated = await aggregatedFetchPlaySources(missing);
+            for (const [id, source] of aggregated) {
+                sources.set(id, source);
+            }
+        } catch (e) {
+            // 聚合通道也不通就留着空，取链时会报错
         }
     }
     return sources;
@@ -918,11 +1239,26 @@ module.exports = {
                 target = maxQuality;
             }
         }
-        const data = await request('/api/song/enhance/player/url', {
-            ids: '[' + id + ']',
-            br: QUALITY_BITRATE[target],
-        });
-        const source = (data?.data || [])[0];
+
+        // 通道 A：网易云官方取链接口。
+        // 境外 IP 下这个接口会正常返回 200 但 url 为 null，
+        // 所以「取不到」不等于「没这首歌」，得再走通道 B。
+        let source = null;
+        try {
+            const data = await request('/api/song/enhance/player/url', {
+                ids: '[' + id + ']',
+                br: QUALITY_BITRATE[target],
+            });
+            source = (data?.data || [])[0] || null;
+        } catch (e) {
+            source = null;
+        }
+        if (!source?.url) {
+            // 通道 B：境内聚合通道（先 Meting，再 GD音乐台）。
+            // 返回的是 music.126.net 直链，境外可下载。
+            const aggregated = await aggregatedFetchPlaySources([id]);
+            source = aggregated.get(String(id)) || null;
+        }
         if (!source?.url) {
             throw new Error('该歌曲暂无音源，可能需要登录或该歌曲为 VIP');
         }
@@ -949,18 +1285,35 @@ module.exports = {
         if (!id) {
             throw new Error('缺少歌曲 ID');
         }
-        const data = await request('/api/song/lyric', {
-            id: String(id),
-            lv: 1,
-            kv: 1,
-            tv: -1,
-        });
-        const rawLrc = data?.lrc?.lyric || '';
-        const translation = data?.tlyric?.lyric || '';
+        let rawLrc = '';
+        let translation = '';
+        try {
+            const data = await request('/api/song/lyric', {
+                id: String(id),
+                lv: 1,
+                kv: 1,
+                tv: -1,
+            });
+            rawLrc = data?.lrc?.lyric || '';
+            translation = data?.tlyric?.lyric || '';
+        } catch (e) {
+            // 歌词接口对境外 IP 是开放的，但网络抖动时也可能失败
+            rawLrc = '';
+            translation = '';
+        }
         if (isUsableLyric(rawLrc)) {
             return { rawLrc, translation };
         }
-        // 网易云没有这首歌的歌词，改从 QQ 音乐与 LRCLIB 取
+        // 网易云没有歌词时，先问境内聚合通道（GD音乐台）
+        try {
+            const aggregated = await gdFetchLyric(id);
+            if (isUsableLyric(aggregated)) {
+                return { rawLrc: aggregated, translation: '' };
+            }
+        } catch (e) {
+            // 取不到就继续往下走
+        }
+        // 还是没有，改从 QQ 音乐与 LRCLIB 取
         const song = await resolveSongName(musicItem);
         const fallback = await fetchFallbackLyric(song.title, song.artist);
         if (fallback) {
