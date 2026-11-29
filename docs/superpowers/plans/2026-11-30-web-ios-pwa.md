@@ -236,8 +236,33 @@ bundle 在 `/app/out/web-server/`，Node 往上找 `/app/node_modules` 正好找
 
 第一次跑模拟时直接报 `Cannot find module 'rimraf'` —— 就是漏了这一层。
 
+### 部署形态的最终选择
+
+用户定了三件事：**Render 免费层**、**自己点后台**、**插件入库**。
+
+于是插件副本从「部署时手动拷」改成「跟着仓库走」：
+
+- 新增 `deploy/plugins/`（10 个社区插件的 `.js`），入库
+- Dockerfile 改成 `COPY deploy/plugins ./plugins`，
+  服务端启动时自动拷进数据目录（`MUSICFREE_BUILTIN_PLUGINS` 那套机制不变）
+- `.gitignore` 里 `plugins` 那条不带斜杠 → git 在**任意层级**匹配目录名，
+  必须显式 `!deploy/plugins/**` 把它重新包含进来
+- `.dockerignore` 同样要开例外，否则构建上下文里没有
+
+> 这些是第三方社区插件的代码，入库后仓库是公开的 —— 用户知情后选的。
+
+### 部署布局验证脚本
+
+本机没 Docker，所以加了个 `npm run verify:web-deploy`
+（`scripts/verify-web-deploy-layout.js`）：按 Dockerfile 的结构在临时目录搭一份，
+用 Dockerfile 里那套环境变量把服务端跑起来，逐个接口 + 种子逻辑验一遍。
+
+它当场抓出一条硬约束：**运行期必须能解析到 `node_modules`**
+（服务端 bundle 把第三方包留成外部引用），第一次跑直接报
+`Cannot find module 'rimraf'`。
+
 ## 批次 9 之后的待办
 
-- 在有 Docker 的机器上跑一次 `docker build` + `docker run` 验证镜像
-- 实际部署到 Render / Fly.io，拿到公网地址
-- 桌面版 `webServer.url` 填上公网地址 → 推歌单 → iPhone 上「添加到主屏幕」实测
+- 在有 Docker 的机器上跑一次 `docker build` + `docker run` 验证镜像本身
+- 部署到 Render，拿到公网地址
+- 桌面版填上公网地址 → 推歌单 → iPhone 上「添加到主屏幕」实测

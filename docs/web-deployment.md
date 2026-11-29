@@ -96,6 +96,25 @@ docker build -t musicfree-web .
 网页版的「插件管理」页面在浏览器里能用（`/api/plugin/install-remote`），
 部署完打开网址，进插件管理页装一次就行。插件装在服务端，所有设备共用。
 
+### 已经不用手动做了：插件入库
+
+上面两种做法现在都省了 —— 插件副本已经放在仓库的 **`deploy/plugins/`** 里，
+Dockerfile 会 `COPY deploy/plugins ./plugins`，服务端启动时自动拷进数据目录。
+
+仓库里这 10 个（第三方社区插件）：
+
+```
+bilibili-music.js  bilibili-mv.js  free-music.js  full-track.js  hot-sheets.js
+JlrC9ftRUeRZrd3TfiRkq.js  kugou-music.js  lyric-source.js  music-chart.js  qq-music.js
+```
+
+> `JlrC9ftRUeRZrd3TfiRkq.js` 的文件名是安装时生成的哈希（原始文件名丢了），
+> 插件本身是「把你的歌单带走」。
+
+要更新插件：把新的 `*.js` 覆盖进 `deploy/plugins/` 再提交即可。
+`.gitignore` 里 `plugins` 那条不带斜杠，git 会在任意层级匹配目录名，
+所以有 `!deploy/plugins/**` 把它重新包含进来 —— 别删那条。
+
 ## 歌单怎么过去
 
 网页版的歌单最终存在**浏览器的 IndexedDB** 里。服务端那份 `library.json`
@@ -123,18 +142,45 @@ docker build -t musicfree-web .
 
 Render 后台 → **Blueprints** → New Blueprint Instance → 选本仓库：
 
-1. 填 `MUSICFREE_PROXY_ALLOWLIST`（**必填**）
-2. Apply
+1. 填 `MUSICFREE_PROXY_ALLOWLIST`（**必填**），用这一份：
 
-`render.yaml` 里已经声明好了：Dockerfile 构建、`/api/health` 健康检查、
-所有路径环境变量。
+   ```
+   music.126.net,music.qq.com,qqmusic.qq.com,gtimg.cn,kugou.com,kuwo.cn,bilibili.com,bilivideo.com,hdslb.com
+   ```
 
-拿到 `https://<服务名>.onrender.com` 之后：
+2. 其余的 `render.yaml` 里都声明好了（Dockerfile 构建、`/api/health` 健康检查、
+   所有路径环境变量），Apply 就行。
 
-- 桌面版把 `webServer.url` 设成这个地址 → 重启 → 歌单推上去了
-- iPhone Safari 打开这个地址 → 「分享」→「添加到主屏幕」
+### 拿到公网地址之后
 
-免费层的两个限制：15 分钟没人访问就休眠（下次访问要等冷启动）、没有持久磁盘。
+1. 桌面版「设置 → 常规 → 网页版服务端地址」填上
+   `https://<服务名>.onrender.com`，点「推送到服务端」。
+2. iPhone 用 **Safari** 打开这个地址 → 底部「分享」→「添加到主屏幕」。
+3. 第一次打开时网页版会自动从服务端把歌单拉下来（拉不到就手动点侧边栏的
+   「从服务器导入歌单」）。
+
+### 免费层的两个限制
+
+- **15 分钟没人访问就休眠**，下次访问要等冷启动（几十秒）。
+- **没有持久磁盘**：服务重启后 `/data` 会被清空，服务端那份歌单库就没了。
+  网页版自己浏览器里的数据不受影响，但**换新设备前要重新推一次**。
+
+## 上线前自检
+
+本机没有 Docker 也能验部署形态：
+
+```bash
+npm run build:web
+npm run build:web-server
+npm run verify:web-deploy
+```
+
+它按 Dockerfile 的目录结构在临时目录搭一份、用 Dockerfile 里那套环境变量
+把服务端跑起来，逐个接口验一遍（health / 首页 / manifest / sw.js / 图标 /
+语言包 / 主题 / 插件 / 内置插件播种 / 内置主题播种）。
+
+> 真正上线还是建议在有 Docker 的机器上 `docker build` 跑一遍 ——
+> 这个脚本验的是**目录布局与环境变量**，验不了镜像本身。
 
 ## 部署：Fly.io
 
