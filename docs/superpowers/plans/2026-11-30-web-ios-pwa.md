@@ -180,6 +180,50 @@ iPhone 主屏图标是 180×180，够用。
 Tab 栏点击跳转并高亮、播放条压缩成「信息 + 控制 + 音量/队列」。
 恢复真实断点后桌面布局完全不受影响。
 
-## 批次 9：部署准备 ⬜
+## 批次 9：部署准备 ✅
 
-Dockerfile、`render.yaml`、`fly.toml`、代理白名单、部署文档。
+### 新增文件
+
+| 文件 | 作用 |
+| --- | --- |
+| `Dockerfile` | 多阶段构建：构建阶段装全量依赖出产物，运行阶段只留生产依赖 |
+| `.dockerignore` | 把 `release/`（几百兆）、`node_modules`、`out/` 排除出构建上下文 |
+| `render.yaml` | Render 蓝图（Docker 运行时 + 健康检查 + 环境变量） |
+| `fly.toml` | Fly.io 配置（含卷与自动停机） |
+| `docs/web-deployment.md` | 部署指南：环境变量、插件怎么带过去、歌单怎么过去、排查表 |
+| `src/server/proxy.test.ts` | 代理白名单的单测（域名后缀 / 后缀伪装 / 空表放行） |
+
+### 服务端改动
+
+- 新增环境变量 `MUSICFREE_BUILTIN_PLUGINS`：
+  指向一个目录，里面的 `*.js` 会在首次启动时拷进数据目录。
+  仓库里的 `plugins/` 被 `.gitignore` 忽略（第三方插件代码不入库），
+  所以部署时要么把插件文件放进镜像，要么部署完用网页版的「插件管理」装一次。
+- `isProxyAllowed()` 改成可以传白名单进去（默认仍读环境变量）——
+  环境变量在模块求值时就固定了，不传参就没法单测。
+
+### Docker 构建的两个坑
+
+- **`npm ci` 必须加 `--ignore-scripts`**：
+  `better-sqlite3` / `sharp` 要编译原生模块（slim 镜像里没有编译工具链），
+  `electron` 的二进制有几百兆 —— 网页版三样都用不上。
+- **`plugins/` 在仓库里不存在**（被 gitignore），
+  `COPY --from=builder /app/plugins` 会因为源路径不存在而失败。
+  构建阶段补一句 `mkdir -p plugins` 就行。
+
+### 已验证 / 未验证
+
+- ✅ 内置插件播种：临时数据目录 + 2 个插件 → 服务端日志「已导入 2 个内置插件」，
+  插件加载完成、目录里文件到位
+- ✅ 代理白名单：白名单外 → 拦下；白名单内的子域 → 放行；
+  `music.126.net.evil.com` 这种后缀伪装 → 拦下
+  （注意上游自己的 403 也会被原样转发，判定要靠响应体）
+- ⚠️ **镜像构建没实测** —— 本机没装 Docker。
+  Dockerfile 的路径与代码是对齐的（`out/web-server` → `../../themepacks` → `/app/themepacks`），
+  但 `docker build` 本身需要在有 Docker 的机器上跑一遍才算数。
+
+## 批次 9 之后的待办
+
+- 在有 Docker 的机器上跑一次 `docker build` + `docker run` 验证镜像
+- 实际部署到 Render / Fly.io，拿到公网地址
+- 桌面版 `webServer.url` 填上公网地址 → 推歌单 → iPhone 上「添加到主屏幕」实测
