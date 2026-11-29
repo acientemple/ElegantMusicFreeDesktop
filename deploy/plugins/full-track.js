@@ -69,10 +69,50 @@ const FULL_TIME_RATIO = 0.9;
 // 否则几十秒的片段会混进来。
 const MIN_DURATION_RATIO = 0.5;
 
+// 伴奏版本要跟原曲基本等长才算「完整版伴奏」，
+// 短于这个比例的多半是间奏片段或前奏。
+const INSTRUMENTAL_MIN_RATIO = 0.85;
+const INSTRUMENTAL_MAX_RATIO = 1.3;
+
+// 标题里带这些标记的才算伴奏
+const INSTRUMENTAL_MARKERS = [
+    '伴奏',
+    '纯音乐',
+    '纯器乐',
+    'instrumental',
+    'karaoke',
+    '卡拉ok',
+    '卡拉OK',
+    '卡啦ok',
+    '卡啦OK',
+    '伴唱',
+    '消音',
+    '消声',
+    'ktv',
+    'backing track',
+    'no vocals',
+    '人声消除',
+];
+
+// 卡拉OK伴唱标记：人声被分离出来当引导声，唱起来最合用。
+// 伴奏 / 纯音乐 / 消音 这些是「人声被整个拿掉」的纯器乐，
+// 一样能拿来唱，但不是伴唱轨，标签上要区分开
+const KARAOKE_MARKERS = [
+    'karaoke',
+    '卡拉ok',
+    '卡拉OK',
+    '卡啦ok',
+    '卡啦OK',
+    '伴唱',
+    'K歌',
+];
+
+// 这些是伴奏的近亲，但更像改编演奏版，排在真正的伴奏后面
+const INSTRUMENTAL_LIKE_MARKERS = ['纯钢琴', '钢琴版', '钢琴曲', '钢琴伴奏'];
+
 // 伴奏、改编、加速慢速、儿童/冥想类衍生录音都不算「同一首歌的完整版」。
 // 这些噪音版本往往时长也接近原曲，光靠长度筛选会把它们排到前面。
-const NOISE_MARKERS = [
-    '伴奏',
+const NOISE_MARKERS = [    '伴奏',
     '纯音乐',
     '纯钢琴',
     '钢琴版',
@@ -144,8 +184,10 @@ const NOISE_ARTIST_MARKERS = [
  * 为什么需要它：网易云对**搜索接口**与**取链接口**按 IP 分级风控，
  * 境外 IP 拿到的是 -462 与 url:null（详情与歌词接口境外反而可用）。
  * 网页版服务端部署在海外，直连网易云必然失败。
- * 而境内聚合 API 从海外访问**不被 IP 封锁**（实测欧洲节点代理可拿到真实数据），
- * 只有限流，因此这里配退避重试。
+ *
+ * 但它在**境外机房 IP 上会被 Cloudflare 拦成 403 挑战页**
+ * （实测服务器出口三种请求全部 403），所以它只是桌面端（境内）的兜底，
+ * 服务器端的完整版供给由 QQ 音乐与酷狗承担。
  *
  * 通道分工：
  * - 搜索 / 取链 → GD音乐台（境内）
@@ -161,6 +203,37 @@ const GD_RETRY_DELAYS = [1500, 8000, 15000];
 const GD_DETAIL_BATCH = 50;
 // Meting 取链用 302 跳转到 music.126.net 直链
 const METING_TIMEOUT = 8000;
+
+/**
+ * GD音乐台的冷却时间（毫秒）。
+ *
+ * 实测 GD音乐台的限流按「静默时长」触发：安静一段时间后的第一次请求必成功，
+ * 紧接着连发就 503。所以成功一次之后要静默一段时间，
+ * 这段时间内的检索直接走 QQ / 酷狗，别去撞限流。
+ */
+const GD_COOLDOWN = 40 * 1000;
+/** 上一次 GD音乐台成功请求的时间，0 表示还没用过 */
+let gdLastSuccessAt = 0;
+
+function gdInCooldown() {
+    return Date.now() - gdLastSuccessAt < GD_COOLDOWN;
+}
+
+/**
+ * GD音乐台的请求一律排队，串行发出去。
+ *
+ * 实测并发 8 个请求会全部 503，限流是按并发触发的。
+ */
+let gdQueue = Promise.resolve();
+
+function gdEnqueue(task) {
+    const run = gdQueue.then(task, task);
+    gdQueue = run.then(
+        () => undefined,
+        () => undefined,
+    );
+    return run;
+}
 
 /**
  * 带退避重试的 GET。
@@ -450,63 +523,6 @@ function writeCache(cache, key, value) {
 }
 
 /**
- * GD音乐台的冷却时间（毫秒）。
- *
- * 实测 GD音乐台的限流按「静默时长」触发：安静一段时间后的第一次请求必成功，
- * 紧接着连发就 503。所以成功一次之后要静默一段时间，
- * 这段时间内的检索直接走 QQ / 酷狗，别去撞限流。
- */
-const GD_COOLDOWN = 40 * 1000;
-/** 上一次 GD音乐台成功请求的时间，0 表示还没用过 */
-let gdLastSuccessAt = 0;
-
-function gdInCooldown() {
-    return Date.now() - gdLastSuccessAt < GD_COOLDOWN;
-}
-
-/**
- * GD音乐台的请求一律排队，串行发出去。
- *
- * 实测并发 8 个请求会全部 503，限流是按并发触发的。
- */
-let gdQueue = Promise.resolve();
-
-function gdEnqueue(task) {
-    const run = gdQueue.then(task, task);
-    gdQueue = run.then(
-        () => undefined,
-        () => undefined,
-    );
-    return run;
-}
-
-/**
- * 带并发上限地跑一批任务。
- *
- * QQ 与酷狗的取链只能一个个来，但全串行又太慢，
- * 所以限制并发数，既不拖时间也不把对方接口打挂。
- */
-async function mapWithLimit(items, limit, fn) {
-    const results = [];
-    let cursor = 0;
-    const workers = new Array(Math.max(1, Math.min(limit, items.length)))
-        .fill(0)
-        .map(async () => {
-            while (cursor < items.length) {
-                const index = cursor;
-                cursor += 1;
-                try {
-                    results.push(await fn(items[index], index));
-                } catch (e) {
-                    // 单个失败不影响其它
-                }
-            }
-        });
-    await Promise.all(workers);
-    return results;
-}
-
-/**
  * 候选 id 属于哪个来源。
  *
  * 纯数字是网易云（保持老歌单的 id 原样可用），
@@ -538,6 +554,32 @@ function sourceHeaders(source) {
     return { 'user-agent': USER_AGENT, referer: 'https://music.163.com/' };
 }
 
+/**
+ * 带并发上限地跑一批任务。
+ *
+ * QQ 与酷狗的取链只能一个个来，但全串行又太慢，
+ * 所以限制并发数，既不拖时间也不把对方接口打挂。
+ */
+async function mapWithLimit(items, limit, fn) {
+    const results = [];
+    let cursor = 0;
+    const workers = new Array(Math.max(1, Math.min(limit, items.length)))
+        .fill(0)
+        .map(async () => {
+            while (cursor < items.length) {
+                const index = cursor;
+                cursor += 1;
+                try {
+                    results.push(await fn(items[index], index));
+                } catch (e) {
+                    // 单个失败不影响其它
+                }
+            }
+        });
+    await Promise.all(workers);
+    return results;
+}
+
 /* ---------------------------- QQ 音乐通道 ---------------------------- */
 
 /** QQ 音乐的音质档位：3=96k 6=128k 8=320k 10=无损 */
@@ -566,7 +608,12 @@ const KG_SEARCH_LIMIT = 30;
  */
 async function searchQq(query, limit) {
     const response = await axios.get(QQ_SEARCH_API, {
-        params: { p: 1, n: Math.min(limit, QQ_SEARCH_LIMIT), w: query, format: 'json' },
+        params: {
+            p: 1,
+            n: Math.min(limit, QQ_SEARCH_LIMIT),
+            w: query,
+            format: 'json',
+        },
         headers: { 'user-agent': USER_AGENT, referer: 'https://y.qq.com/' },
         timeout: 8000,
     });
@@ -1299,6 +1346,79 @@ function isSameArtist(song, origin) {
     return artistMatchLevel(song, origin) > 0;
 }
 
+// 标题里是不是带伴奏标记
+function instrumentalKind(title) {
+    const text = String(title || '').toLowerCase();
+    if (INSTRUMENTAL_MARKERS.some((marker) => text.includes(marker.toLowerCase()))) {
+        return 'instrumental';
+    }
+    if (
+        INSTRUMENTAL_LIKE_MARKERS.some((marker) =>
+            text.includes(marker.toLowerCase()),
+        )
+    ) {
+        return 'like';
+    }
+    return '';
+}
+
+// 是不是卡拉OK伴唱：人声被分离出来当引导声
+function isKaraokeTitle(title) {
+    const text = String(title || '').toLowerCase();
+    return KARAOKE_MARKERS.some((marker) => text.includes(marker.toLowerCase()));
+}
+
+// 歌名或专辑名带伴唱标记都算伴唱资源
+function isKaraokeSong(song) {
+    if (isKaraokeTitle(song?.name)) {
+        return true;
+    }
+    return isKaraokeTitle(songAlbum(song)?.name);
+}
+
+// 网易云的 MV 标记：mvid 大于 0 说明这首歌配了 MV
+function hasMvResource(song) {
+    if (!song) {
+        return false;
+    }
+    const mvid = Number(song.mvid || 0);
+    if (mvid > 0) {
+        return true;
+    }
+    const mvId = Number(song.mv?.id || 0);
+    return mvId > 0;
+}
+
+// 去掉标题里的伴奏修饰，剩下的才是原曲名
+function stripInstrumentalTags(title) {
+    let text = String(title || '');
+    // 括号里的伴奏标记整段去掉
+    text = text.replace(/[（(\[【][^）)\]】]*[）)\]】]/g, (part) =>
+        instrumentalKind(part) ? '' : part,
+    );
+    // 裸露的标记词
+    INSTRUMENTAL_MARKERS.concat(INSTRUMENTAL_LIKE_MARKERS).forEach((marker) => {
+        text = text.split(marker).join(' ').split(marker.toLowerCase()).join(' ');
+    });
+    return text.replace(/\s+/g, ' ').trim();
+}
+
+// 去掉伴奏标记后，歌名是否还对得上原曲
+function instrumentalTitleMatches(originTitle, songName) {
+    const origin = normalizeTitle(stripInstrumentalTags(originTitle));
+    const candidate = normalizeTitle(stripInstrumentalTags(songName));
+    if (!origin || !candidate) {
+        return false;
+    }
+    if (origin === candidate) {
+        return true;
+    }
+    if (origin.length < 2 || candidate.length < 2) {
+        return false;
+    }
+    return candidate.startsWith(origin) || candidate.includes(origin);
+}
+
 // 单个引擎的一次检索。区分「引擎被拦」与「确实没有匹配」：
 // 前者要换引擎，后者是正常的空结果。
 async function searchByEngine(engine, query, limit, offset) {
@@ -1333,10 +1453,9 @@ function mergeSong(base, extra) {
  * 境内聚合通道（GD音乐台）检索。
  *
  * 只在网易云直连的四个引擎全部拿不到结果时才启用 ——
- * 桌面端在国内，直连又快又准，没必要多打一次聚合 API。
- *
- * GD音乐台的限流是**按频率**触发的（实测：静默 40 秒后第一次必成功，
- * 紧接着连续请求就会 503），所以重试要等够久，不能密集重试。
+ * 桌面端在国内，直连又快又准，没必要多打一次聚合 API；
+ * 网页版服务端在海外，GD音乐台会被 Cloudflare 拦成 403，
+ * 这一步会很快失败，交给后面的 QQ 与酷狗顶上。
  */
 async function searchViaAggregator(query, limit) {
     // 刚刚才成功用过就先不碰 —— 安静一段时间后的第一次请求才必成功
@@ -1737,6 +1856,129 @@ async function pickFullTrack(songs, origin) {
         .filter(Boolean);
 }
 
+// 伴奏候选打分：歌名对得上、原唱唱的伴奏、时长接近原曲的排在前面
+function scoreInstrumental(song, origin) {
+    const originName = normalizeTitle(stripInstrumentalTags(origin?.title));
+    const name = normalizeTitle(stripInstrumentalTags(song?.name));
+    let score = 0;
+    if (originName && name === originName) {
+        score += 100;
+    } else if (originName && name.includes(originName)) {
+        score += 50;
+    }
+    // 原唱歌手发布的伴奏最对得上
+    if (artistMatchLevel(song, origin) === 2) {
+        score += 40;
+    } else if (artistMatchLevel(song, origin) === 1) {
+        score += 15;
+    }
+    // 真正的伴奏比钢琴改编更符合「唱卡拉OK」的用途
+    score += instrumentalKind(song?.name) === 'instrumental' ? 20 : 5;
+    // 人声可分离的伴唱、带 MV 的更合用
+    if (isKaraokeSong(song)) {
+        score += 30;
+    }
+    if (hasMvResource(song)) {
+        score += 15;
+    }
+    const originDuration = Number(origin?.duration || 0);
+    if (originDuration > 0) {
+        score -= Math.abs(songDurationMs(song) / 1000 - originDuration) / 60;
+    }
+    return score;
+}
+
+// 挑出这首歌的伴奏版本。
+// 与完整版不同，这里要求标题带伴奏标记、时长与原曲接近，
+// 而且必须是完整可播的（试听片段不算「完整版伴奏」）。
+async function pickInstrumentalTrack(songs, origin) {
+    const originDuration = Number(origin?.duration || 0);
+    const seen = new Set();
+    const usable = (songs || []).filter((song) => {
+        if (!song?.id) {
+            return false;
+        }
+        if (!instrumentalKind(song.name)) {
+            return false;
+        }
+        if (!instrumentalTitleMatches(origin?.title, song.name)) {
+            return false;
+        }
+        if (originDuration > 0) {
+            const duration = songDurationMs(song) / 1000;
+            if (duration > 0) {
+                if (duration < originDuration * INSTRUMENTAL_MIN_RATIO) {
+                    return false;
+                }
+                if (duration > originDuration * INSTRUMENTAL_MAX_RATIO) {
+                    return false;
+                }
+            }
+        }
+        const key = [
+            String(song.name || ''),
+            pickArtistName(song),
+            Math.round(songDurationMs(song) / 1000),
+        ].join('|');
+        if (seen.has(key)) {
+            return false;
+        }
+        seen.add(key);
+        return true;
+    });
+    if (!usable.length) {
+        return [];
+    }
+    // 先按相关性排序，再限量取链 —— 逐个取链的来源不能全量试
+    usable.sort((a, b) => scoreInstrumental(b, origin) - scoreInstrumental(a, origin));
+    const limited = limitCandidates(usable);
+    const sources = await fetchPlaySources(limited);
+    const full = limited.filter((song) =>
+        isFullTrack(song, sources.get(String(song.id))),
+    );
+    full.sort((a, b) => scoreInstrumental(b, origin) - scoreInstrumental(a, origin));
+    return full
+        .map((song) => {
+            const item = toMusicItem(song);
+            if (!item) {
+                return null;
+            }
+            item.isOriginArtist = isSameArtist(song, origin);
+            item.isInstrumental = true;
+            item.durationDelta = originDuration
+                ? Math.round(Math.abs(songDurationMs(song) / 1000 - originDuration))
+                : null;
+            // 卡拉OK伴唱：人声可以分离，唱起来最合用
+            item.isKaraoke = isKaraokeSong(song);
+            // 这首歌在网易云上配了 MV
+            item.hasMv = hasMvResource(song);
+            return item;
+        })
+        .filter(Boolean);
+}
+
+// 伴奏检索词：原曲名后面缀上「伴奏」，
+// 再补几条 instrumental / karaoke，英文平台的伴奏往往用英文标，
+// 卡拉OK、伴唱这些词搜出来的才是真正能分开唱的版本。
+function buildInstrumentalQueries(title, artist) {
+    const queries = [];
+    const base = stripInstrumentalTags(title) || title;
+    queries.push(`${base} 伴奏`);
+    if (base !== title) {
+        queries.push(`${title} 伴奏`);
+    }
+    if (artist && !normalizeTitle(title).includes(normalizeTitle(artist))) {
+        queries.push(`${base} ${artist} 伴奏`);
+    }
+    queries.push(`${base} instrumental`);
+    queries.push(`${base} karaoke`);
+    queries.push(`${base} 卡啦OK`);
+    queries.push(`${base} 伴唱`);
+    return queries.filter(
+        (query, index) => query && queries.indexOf(query) === index,
+    );
+}
+
 // 只按歌名搜会大量漏掉原唱（翻唱挤在前面），
 // 因此组合「干净歌名 / 原歌名 / 歌名+歌手 / 歌手名」多种查询。
 function buildQueries(title, artist) {
@@ -1757,10 +1999,10 @@ function buildQueries(title, artist) {
 
 module.exports = {
     platform: PLATFORM,
-    version: '1.5.0',
+    version: '1.7.0',
     author: 'MusicFree',
     description:
-        '完整版搜索：网易云 / QQ音乐 / 酷狗多源检索，只返回能整轨播放的歌曲，并可按歌名找出同一首歌的其他完整版本',
+        '完整版搜索：网易云 / QQ音乐 / 酷狗多源检索，只返回能整轨播放的歌曲，并可按歌名找出同一首歌的其他完整版本；唱卡拉OK 时还能找出伴奏与卡拉OK伴唱版本',
     cacheControl: 'no-cache',
     supportedSearchType: ['music'],
     // 关联歌词时一并存下歌名与歌手，网易云没有歌词时能据此去别的平台找
@@ -1812,6 +2054,7 @@ module.exports = {
         let enginesAlive = false;
 
         for (const query of buildQueries(title, artist)) {
+            // 合并模式：跨源候选才有「换完整版」的价值
             const result = await searchMulti(query, CANDIDATE_LIMIT, 0, true);
             errors.push(...result.errors);
             if (result.songs.length) {
@@ -1856,6 +2099,42 @@ module.exports = {
 
         // 检索词换过了，比对时也按新歌名来，原曲的 id/歌手/时长不变
         const data = await pickFullTrack(candidates, { ...musicItem, title });
+        return {
+            isEnd: true,
+            data: data.slice(0, ALTERNATIVE_LIMIT),
+        };
+    },
+
+    /**
+     * 查找这首歌的伴奏版本（唱卡拉OK 用）。
+     * 与「完整版」不同，这里要的是带伴奏标记、时长与原曲接近、
+     * 而且能整轨播放的伴奏，试听片段不算数。
+     */
+    async getMusicInstrumentals(musicItem, page, keyword) {
+        const title =
+            String(keyword ?? '').trim() || String(musicItem?.title || '').trim();
+        const artist = String(musicItem?.artist || '').trim();
+        if (!title) {
+            throw new Error('缺少歌曲名');
+        }
+
+        const collected = new Map();
+        for (const query of buildInstrumentalQueries(title, artist)) {
+            const result = await searchMulti(query, CANDIDATE_LIMIT).catch(
+                () => ({ songs: [], errors: [] }),
+            );
+            for (const song of result.songs || []) {
+                const id = String(song.id);
+                const previous = collected.get(id);
+                collected.set(id, previous ? mergeSong(previous, song) : song);
+            }
+        }
+
+        const candidates = Array.from(collected.values());
+        const data = await pickInstrumentalTrack(candidates, {
+            ...musicItem,
+            title,
+        });
         return {
             isEnd: true,
             data: data.slice(0, ALTERNATIVE_LIMIT),
@@ -1987,7 +2266,7 @@ module.exports = {
         } catch (e) {
             // 取不到就继续往下走
         }
-        // 还是没有，改从 QQ 音乐与 LRCLIB 取
+        // 网易云没有这首歌的歌词，改从 QQ 音乐与 LRCLIB 取
         const song = await resolveSongName(musicItem);
         const fallback = await fetchFallbackLyric(song.title, song.artist);
         if (fallback) {
