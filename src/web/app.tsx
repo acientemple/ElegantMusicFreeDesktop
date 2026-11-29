@@ -15,6 +15,7 @@ import MusicDetail from "@renderer/components/MusicDetail";
 import PanelComponent from "@renderer/components/Panel";
 
 import VisualizationOverlay from "./components/VisualizationOverlay";
+import InstallPrompt from "./components/InstallPrompt";
 
 import "@renderer/app.scss";
 
@@ -33,6 +34,11 @@ export default function App() {
              * 组件自己按显隐状态决定要不要渲染引擎。
              */}
             <VisualizationOverlay></VisualizationOverlay>
+            {/**
+             * iOS 上引导「添加到主屏幕」——
+             * 只有加到主屏才是全屏 App，而且有存储豁免。
+             */}
+            <InstallPrompt></InstallPrompt>
         </div>
     );
 }

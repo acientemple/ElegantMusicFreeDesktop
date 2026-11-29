@@ -4,7 +4,26 @@
     <meta charset="UTF-8" />
     <title>MusicFree Web</title>
     <meta name="referrer" content="no-referrer" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- viewport-fit=cover：让页面铺到刘海屏的安全区外，
+         底部播放条再用 env(safe-area-inset-bottom) 补回来 -->
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no"
+    />
+    <meta name="description" content="MusicFree 网页版：插件化的音乐播放器" />
+
+    <!-- PWA -->
+    <link rel="manifest" href="/manifest.json" />
+    <meta name="theme-color" content="#f5a524" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+
+    <!-- iOS 添加到主屏后全屏运行（Safari 不认 manifest 里的 display） -->
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="MusicFree" />
+
     <!-- 主题包的 CSS 注入点（服务端把主题 CSS 放进来） -->
     <style id="themepack-node"></style>
   </head>

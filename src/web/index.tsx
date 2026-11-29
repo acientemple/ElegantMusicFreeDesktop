@@ -40,6 +40,7 @@ import { useWebBootstrap } from "./use-bootstrap";
 async function start() {
     await bootstrap();
     exposeDebugEntry();
+    registerServiceWorker();
 
     const root = document.getElementById("root");
     if (!root) {
@@ -102,6 +103,24 @@ function Root() {
 function BootstrapComponent(): null {
     useWebBootstrap();
     return null;
+}
+
+/**
+ * 注册 Service Worker。
+ *
+ * 作用是离线时还能打开应用壳（界面在，歌单也在本地 IndexedDB 里）。
+ * Service Worker 只在安全上下文里可用（HTTPS 或 localhost），
+ * 不满足就静默跳过 —— 不能因此让应用起不来。
+ */
+function registerServiceWorker() {
+    if (!("serviceWorker" in navigator)) {
+        return;
+    }
+    window.addEventListener("load", () => {
+        navigator.serviceWorker.register("/sw.js").catch((e) => {
+            console.warn("[web] Service Worker 注册失败", e);
+        });
+    });
 }
 
 /**
