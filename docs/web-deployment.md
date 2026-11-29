@@ -305,6 +305,45 @@ MUSICFREE_PROXY_ALLOWLIST="music.126.net,music.qq.com,..." node out/web-server/i
 > 而且 Safari 标签页 7 天不访问会清掉 ITP 存储（IndexedDB 可能一起没），
 > PWA 有存储豁免。
 
+## 网页版与桌面版的行为差异
+
+网页版复用桌面版的组件树，但浏览器环境和 Electron 差在几个地方，
+下面这几条是踩过坑之后专门处理过的：
+
+### 长列表的撑高方式（Safari 大歌单显示错乱）
+
+虚拟列表以前用**一个空的 `<tfoot>`** 来撑出滚动区域的高度。
+Blink 会把表格的额外高度算到 tfoot 上，**WebKit 不会** ——
+多出来的几千像素会被分摊到当前可见的那几十行上，
+行与行之间被撑开，歌单一长就整片错位。
+表现是「小歌单（几十首）正常，大歌单（几百首）界面显示有问题」。
+
+现在改成用一个普通的块级元素（`.music-list--virtual-spacer`）占位，
+表格本身不再设高度，各浏览器行为一致。
+
+### 滚动容器找不到时不再截断
+
+`useVirtualList` 之前在找不到滚动容器时只渲染 50 条，
+于是在某些环境下 800 首歌的列表只剩前 50 首能看到、后面一片空白。
+现在找不到滚动容器就**整列表都渲染出来**，并同时监听 window 的滚动兜底。
+
+### 右键菜单
+
+网页版本来就能弹应用自己的右键菜单，但有两个缺口：
+
+- 浏览器自带的菜单会一起冒出来 → 网页版在 `contextmenu` 里 `preventDefault()`；
+- 触屏没有右键键，iOS 长按弹的是系统菜单 → 用 `useLongPress`
+  （按住 0.5 秒不动）自己实现一套，歌曲列表 / 播放队列 / 侧边栏歌单都支持。
+
+### 插件调用的超时额度
+
+桌面版是本地直连插件，每个插件 8 秒。
+网页版要绕一圈自己的服务端（浏览器 → 服务端 → 音乐平台），
+而 Render 免费层 15 分钟不访问就休眠，冷启动要几十秒 ——
+8 秒的额度会让**所有**插件都判超时，「搜索歌曲」永远搜不到。
+所以网页版放宽到 30 秒（`getPluginSearchTimeout()`），
+弹窗里还会显示「正在搜索：XX、YY」，搜不到时给一个「重试」。
+
 ## 已知限制
 
 - **iOS 上没有 `captureStream()`** → 页内可视化走的是分析器策略 B
@@ -327,5 +366,8 @@ MUSICFREE_PROXY_ALLOWLIST="music.126.net,music.qq.com,..." node out/web-server/i
 | **代理一律返回 500** | 转发时 Host/SNI 用错。Host 必须是**目标域名**：用本站域名会让 Node 拿它比对上游证书 altnames，直接 `ERR_TLS_CERT_ALTNAME_INVALID`。见 `src/server/proxy.ts` 的 `buildForwardOptions` |
 | **需要 Referer 的音源放不出** | 插件给的 `referer` 被当成浏览器的 referer 一起过滤掉了。浏览器的头和插件的头要分层处理：浏览器那层过滤，插件那层原样保留 |
 | 歌单莫名消失 | Render 免费层 `/data` 是临时的，重新部署后会被清空 —— 重新推一次 |
+| **Safari 上大歌单行距错乱 / 只剩前几十首** | 虚拟列表撑高方式与 WebKit 不兼容（空 `<tfoot>` 不会被算进表格高度）。已改成块级占位元素；若仍复现，确认线上包是最新的（看 `web-dist/index.html` 里的 `index.<hash>.js`） |
+| **「搜索歌曲」一直转圈最后说没搜到** | 网页版的插件调用要绕服务端，冷启动时超过 8 秒额度就会被判超时。已放宽到 30 秒并显示检索进度；若仍超时，多半是服务端刚被唤醒，再点一次「重试」 |
+| 手机上右键菜单弹不出来 | 触屏要用**长按**（0.5 秒），不是右键；同时 iOS 的系统长按菜单已被 `-webkit-touch-callout: none` 关掉 |
 | iPhone 上没有「添加到主屏幕」 | 用的是 Chrome 不是 Safari |
 | 界面文案显示成 `web.mobile_tab.search` | Service Worker 缓存了旧语言包 —— 见 `src/web/public/sw.js` |
