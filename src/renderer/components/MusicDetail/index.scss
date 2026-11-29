@@ -92,6 +92,11 @@
         display: flex;
         gap: 12px;
         justify-content: center;
+        /**
+         * 专辑尺寸是 35vmin，窄窗口（比如手机竖屏）下这一行放不下三个按钮，
+         * 不允许换行的话中文会被压成竖排（一个字一行）。
+         */
+        flex-wrap: wrap;
 
         & .music-option-button {
           display: flex;
@@ -103,10 +108,14 @@
           font-size: 1.2rem;
           cursor: pointer;
           transition: all 0.2s;
+          /* 按钮本身不许被挤扁 */
+          flex-shrink: 0;
+          white-space: nowrap;
 
           & svg {
             width: 16px;
             height: 16px;
+            flex-shrink: 0;
           }
 
           &:hover {
