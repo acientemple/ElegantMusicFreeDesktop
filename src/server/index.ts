@@ -20,6 +20,12 @@ import AppConfig from "@shared/app-config/main";
 import PluginManager from "@shared/plugin-manager/main";
 import { dataDir, ipcRenderer } from "./stubs/electron.ts";
 import { handleProxyRequest } from "./proxy.ts";
+import {
+    handleRelayRequest,
+    hasOnlineClient,
+    isEmptyResult,
+    relayPluginCall,
+} from "./relay.ts";
 import { readBody, sendJson } from "./http-util";
 import { LibraryStore } from "./library/store";
 import { handleLibraryRequest } from "./library/routes";
@@ -238,6 +244,17 @@ const server = http.createServer(async (req, res) => {
             return;
         }
 
+        /* 插件调用中继（桌面端注册 / 领任务 / 回传结果） */
+        const relayHandled = await handleRelayRequest(
+            req,
+            res,
+            pathname,
+            url.searchParams,
+        );
+        if (relayHandled) {
+            return;
+        }
+
         /* 歌单库 */
         const handled = await handleLibraryRequest(
             { store: libraryStore },
@@ -313,9 +330,43 @@ const server = http.createServer(async (req, res) => {
                         args: args ?? [],
                     },
                 );
+                /**
+                 * 服务端在海外，网易云 / 酷狗这些平台会直接风控掉
+                 * （网易云返回 code=-462，酷狗返回空）。
+                 * 本地跑不出结果时，交给用户自己的桌面端再试一次 ——
+                 * 桌面端在国内，插件全都正常。
+                 */
+                if (isEmptyResult(result) && hasOnlineClient()) {
+                    console.log(
+                        `[server] 本地没有结果（${platform}/${method}），走桌面端中继`,
+                    );
+                    const relayed = await relayPluginCall(
+                        hash,
+                        platform,
+                        method,
+                        args ?? [],
+                    );
+                    if (relayed !== null && !isEmptyResult(relayed)) {
+                        sendJson(res, { result: relayed });
+                        return;
+                    }
+                }
                 sendJson(res, { result: result ?? null });
             } catch (e: any) {
                 console.error("[server] 调用插件方法失败:", e);
+                /* 本地报错（比如网易云的 -462）→ 同样交给桌面端 */
+                if (hasOnlineClient()) {
+                    const relayed = await relayPluginCall(
+                        hash,
+                        platform,
+                        method,
+                        args ?? [],
+                    );
+                    if (relayed !== null && !isEmptyResult(relayed)) {
+                        sendJson(res, { result: relayed });
+                        return;
+                    }
+                }
                 sendJson(res, { error: String(e?.message || e) }, 500);
             }
             return;
