@@ -16,6 +16,9 @@ services:
       dockerfilePath: ./Dockerfile
       dockerContext: .
       plan: free
+      # 离国内最近的一个区域（Render 共 5 个：oregon/ohio/virginia/frankfurt/singapore）。
+      # 区域在服务创建后不能改，选错了只能重建。
+      region: singapore
       healthCheckPath: /api/health
       envVars:
           - key: HOST

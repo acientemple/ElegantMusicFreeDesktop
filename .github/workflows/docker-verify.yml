@@ -1,0 +1,91 @@
+name: 验证 Docker 镜像
+on:
+    workflow_dispatch:
+    push:
+        branches:
+            - master
+        paths:
+            - "Dockerfile"
+            - ".dockerignore"
+            - "package.json"
+            - "package-lock.json"
+            - "scripts/**"
+            - "config/**"
+            - "src/**"
+            - ".github/workflows/docker-verify.yml"
+
+jobs:
+    docker:
+        runs-on: ubuntu-latest
+        timeout-minutes: 40
+        steps:
+            - uses: actions/checkout@v4
+            # Render 用的是同一套 Dockerfile，镜像在这里先过一遍再上线
+            - name: 构建镜像
+              run: docker build -t musicfree-web:ci .
+            - name: 启动容器
+              run: |
+                  docker run -d --name musicfree-web \
+                      -p 8787:8787 \
+                      -e MUSICFREE_PROXY_ALLOWLIST=music.126.net,gtimg.cn \
+                      musicfree-web:ci
+            - name: 冒烟验证
+              run: |
+                  set -uo pipefail
+                  fail=0
+
+                  # 等容器里的服务端起来（冷启动可能要几十秒）
+                  for i in $(seq 1 60); do
+                      if curl -fsS http://127.0.0.1:8787/api/health >/dev/null 2>&1; then
+                          break
+                      fi
+                      sleep 2
+                  done
+
+                  check() {
+                      desc="$1"; url="$2"; expect="$3"
+                      out=$(curl -fsS -w '\n%{content_type}' "http://127.0.0.1:8787${url}" 2>&1)
+                      if [ $? -ne 0 ]; then
+                          echo "FAIL ${desc} ${url} → 请求失败"
+                          fail=1
+                          return
+                      fi
+                      ctype="${out##*$'\n'}"
+                      case "${ctype}" in
+                          *"${expect}"*) echo "PASS ${desc} ${url} → ${ctype}" ;;
+                          *) echo "FAIL ${desc} ${url} → ${ctype}（期望 ${expect}）"; fail=1 ;;
+                      esac
+                  }
+
+                  check 健康检查 /api/health application/json
+                  check SPA首页 / text/html
+                  check PWA清单 /manifest.json application/json
+                  check ServiceWorker /sw.js javascript
+                  check PWA图标 /icons/icon-192.png image/png
+                  check 语言包 /lang/zh-CN.json application/json
+                  check 主题列表 /api/theme/list application/json
+                  check 插件列表 /api/plugins application/json
+
+                  # 内置插件 / 内置主题要自己播种进数据目录
+                  plugins=$(docker exec musicfree-web sh -c 'ls /data/musicfree-plugins 2>/dev/null | wc -l')
+                  themes=$(docker exec musicfree-web sh -c 'ls /data/musicfree-themepacks 2>/dev/null | wc -l')
+                  if [ "${plugins}" -eq 10 ]; then
+                      echo "PASS 内置插件播种 → ${plugins}/10"
+                  else
+                      echo "FAIL 内置插件播种 → ${plugins}/10"; fail=1
+                  fi
+                  if [ "${themes}" -eq 3 ]; then
+                      echo "PASS 内置主题播种 → ${themes}/3"
+                  else
+                      echo "FAIL 内置主题播种 → ${themes}/3"; fail=1
+                  fi
+
+                  echo "--- 容器日志 ---"
+                  docker logs musicfree-web || true
+                  exit ${fail}
+            - name: 容器日志（失败时）
+              if: failure()
+              run: docker logs musicfree-web || true
+            - name: 清理
+              if: always()
+              run: docker rm -f musicfree-web || true
