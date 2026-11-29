@@ -403,7 +403,14 @@
       "music_list_hide_columns": "歌曲列表隱藏列",
       "languages": "語言",
       "toast_switch_language_fail": "切換語言失敗",
-      "always_on_top": "主視窗始終置頂（保持在其它視窗之上）"
+      "always_on_top": "主視窗始終置頂（保持在其它視窗之上）",
+      "web_server_url": "網頁版伺服器位址",
+      "web_server_push": "推送到伺服器",
+      "web_server_pushing": "推送中…",
+      "web_server_push_success": "已推送 {{sheets}} 個歌單 / {{music}} 首歌",
+      "web_server_push_fail": "推送失敗：{{reason}}",
+      "web_server_no_url": "請先填寫伺服器位址",
+      "web_server_hint": "填網頁版部署到公網後的位址（例如 https://musicfree.example.com）。桌面版會把歌單推過去，手機上的網頁版打開時就能自動匯入。"
     },
     "play_music": {
       "case_sensitive_in_search": "搜尋歌單時區分大小寫",

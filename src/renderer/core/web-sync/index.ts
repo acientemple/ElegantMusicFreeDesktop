@@ -35,11 +35,17 @@ export function getWebServerUrl(): string {
  * 把本地歌单推到服务端。
  *
  * @param mode merge = 服务端已有的歌单保留（迁移语义）；overwrite = 以本地为准
+ * @param urlOverride 直接指定服务端地址。
+ *   配置写入是异步的（走 IPC），刚 setConfig 完立刻 getConfig 拿到的还是旧值，
+ *   所以「在设置页填地址 → 立刻推送」这条路径必须把地址显式传进来。
  */
 export async function pushLibraryToWebServer(
     mode: "merge" | "overwrite" = "merge",
+    urlOverride?: string,
 ): Promise<IPushResult> {
-    const url = getWebServerUrl();
+    const url = (urlOverride ?? getWebServerUrl())
+        .trim()
+        .replace(/\/+$/, "");
     if (!url) {
         return { pushed: false, reason: "no-url" };
     }

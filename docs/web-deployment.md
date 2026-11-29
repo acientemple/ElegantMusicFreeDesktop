@@ -103,13 +103,10 @@ docker build -t musicfree-web .
 
 **从桌面版推给服务端**（桌面版 → 部署好的服务器）：
 
-1. 编辑桌面版的 `config.json`，加上：
-   ```json
-   { "webServer.url": "https://你的域名" }
-   ```
-   （或在设置里改，配置键是 `webServer.url`）
-2. 重启桌面版 → 它会自动 `POST /api/library/import` 把本地歌单推上去。
-   推的是**迁移**语义：服务端已有的歌单不会被覆盖。
+1. 桌面版「设置 → 常规 → 网页版服务端地址」填上公网地址
+   （也可以直接改 `config.json` 里的 `webServer.url`），点「推送到服务端」即可。
+2. 桌面版启动时也会自动推一次（`mode=merge`：服务端已有的歌单保留）。
+   设置页的按钮用的是 `mode=overwrite`（以本地为准，全量替换）。
 
 **从服务端拉进浏览器**（iPhone 首次打开时自动做）：
 

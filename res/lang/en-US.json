@@ -403,7 +403,14 @@
       "music_list_hide_columns": "Hide columns in song list",
       "languages": "Languages",
       "toast_switch_language_fail": "Switching language failed",
-      "always_on_top": "Keep the main window always on top"
+      "always_on_top": "Keep the main window always on top",
+      "web_server_url": "Web server address",
+      "web_server_push": "Push to server",
+      "web_server_pushing": "Pushing…",
+      "web_server_push_success": "Pushed {{sheets}} sheets / {{music}} songs",
+      "web_server_push_fail": "Push failed: {{reason}}",
+      "web_server_no_url": "Please fill in the server address first",
+      "web_server_hint": "The public address of your deployed web player (e.g. https://musicfree.example.com). The desktop app pushes its library there, so the web player on your phone can import it."
     },
     "play_music": {
       "case_sensitive_in_search": "Case-sensitive search in playlist",

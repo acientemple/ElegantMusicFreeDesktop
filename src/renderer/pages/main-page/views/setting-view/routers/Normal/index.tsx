@@ -2,6 +2,7 @@ import RadioGroupSettingItem from "../../components/RadioGroupSettingItem";
 import CheckBoxSettingItem from "../../components/CheckBoxSettingItem";
 import MultiRadioGroupSettingItem from "../../components/MultiRadioGroupSettingItem";
 import ListBoxSettingItem from "../../components/ListBoxSettingItem";
+import WebServerSettingItem from "../../components/WebServerSettingItem";
 
 import "./index.scss";
 import { changeLang, getLangList } from "@/shared/i18n/renderer";
@@ -89,6 +90,11 @@ export default function Normal() {
                 }}
                 options={allLangs}
             ></ListBoxSettingItem>
+            {/**
+             * 网页版服务端地址。
+             * 部署到公网之后填上，手机上的网页版就能从服务端把歌单拉下来。
+             */}
+            <WebServerSettingItem></WebServerSettingItem>
         </div>
     );
 }

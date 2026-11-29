@@ -403,7 +403,14 @@
       "languages": "语言",
       "toast_switch_language_fail": "切换语言失败",
       "check_prerelease": "检查更新时包含预发布版本（Beta）",
-      "always_on_top": "主窗口始终置顶（保持在其它窗口之上）"
+      "always_on_top": "主窗口始终置顶（保持在其它窗口之上）",
+      "web_server_url": "网页版服务端地址",
+      "web_server_push": "推送到服务端",
+      "web_server_pushing": "推送中…",
+      "web_server_push_success": "已推送 {{sheets}} 个歌单 / {{music}} 首歌",
+      "web_server_push_fail": "推送失败：{{reason}}",
+      "web_server_no_url": "请先填写服务端地址",
+      "web_server_hint": "填网页版部署到公网后的地址（例如 https://musicfree.example.com）。桌面版会把歌单推过去，手机上的网页版打开时就能自动导入。"
     },
     "play_music": {
       "case_sensitive_in_search": "歌单内搜索时区分大小写",

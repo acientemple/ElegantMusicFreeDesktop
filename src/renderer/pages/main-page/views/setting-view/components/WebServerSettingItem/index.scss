@@ -1,0 +1,44 @@
+.setting-view--web-server-item {
+    width: 100%;
+
+    & .web-server-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+
+        & input {
+            flex: 1;
+            min-width: 0;
+            outline: none;
+            border: none;
+            background-color: var(--placeholderColor);
+            border-radius: 4px;
+            padding: 0.5rem 0.75rem;
+            color: var(--textColor);
+            font-size: 1rem;
+        }
+
+        & button {
+            flex-shrink: 0;
+            border: none;
+            border-radius: 4px;
+            padding: 0.5rem 1rem;
+            font-size: 1rem;
+            cursor: pointer;
+            color: #fff;
+            background-color: var(--primaryColor);
+
+            &:disabled {
+                opacity: 0.5;
+                cursor: default;
+            }
+        }
+    }
+
+    & .web-server-hint {
+        margin-top: 0.4rem;
+        font-size: 0.9rem;
+        opacity: 0.55;
+        line-height: 1.5;
+    }
+}
