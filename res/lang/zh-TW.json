@@ -292,6 +292,8 @@
     "music_alternatives_origin_tag": "原唱",
     "music_alternatives_replaced": "已替換為完整版",
     "music_alternatives_replace_fail": "替換失敗：{{reason}}",
+    "music_alternatives_searching": "正在搜尋：{{plugins}}",
+    "music_alternatives_retry": "重試",
     "music_video_search": "搜尋 MV",
     "music_video_search_empty": "沒有找到這首歌的 MV",
     "music_video_search_unsupported": "沒有外掛支援搜尋 MV",

@@ -12,7 +12,7 @@ import PluginManager, { useSupportedPlugin } from "@shared/plugin-manager/render
 import trackPlayer from "@renderer/core/track-player";
 import {
     replaceInSheets,
-    PLUGIN_SEARCH_TIMEOUT,
+    getPluginSearchTimeout,
 } from "@renderer/core/music-full-version";
 import { hideModal } from "../..";
 import { getMediaPrimaryKey } from "@/common/media-util";
@@ -34,7 +34,7 @@ interface IProps {
  *
  * 与自动换完整版用的是同一个额度（见 music-full-version）。
  */
-const PLUGIN_TIMEOUT = PLUGIN_SEARCH_TIMEOUT;
+const PLUGIN_TIMEOUT = getPluginSearchTimeout();
 
 function formatDuration(duration?: number | null) {
     if (!duration || !isFinite(duration)) {
@@ -86,6 +86,10 @@ export default function MusicAlternatives(props: IProps) {
     const [loading, setLoading] = useState(true);
     const [items, setItems] = useState<IMusic.IMusicItem[]>([]);
     const [emptyText, setEmptyText] = useState<string | null>(null);
+    /** 还在等着的插件（显示出来用户才知道它没卡死） */
+    const [pendingPlugins, setPendingPlugins] = useState<string[]>([]);
+    /** 点「重试」就 +1，用来重新触发检索 */
+    const [retryNonce, setRetryNonce] = useState(0);
     /** 输入框里的实时内容 */
     const [keyword, setKeyword] = useState("");
     /** 已经提交去检索的关键词 */
@@ -118,6 +122,7 @@ export default function MusicAlternatives(props: IProps) {
         setLoading(true);
         setItems([]);
         setEmptyText(null);
+        setPendingPlugins([]);
         (async () => {
             const supports = PluginManager.getSupportedPlugin(
                 "getMusicAlternatives",
@@ -129,20 +134,36 @@ export default function MusicAlternatives(props: IProps) {
                 }
                 return;
             }
+            /** 插件的显示名（platform 是数据键，界面上要显示名字） */
+            const nameOf = (platform?: string) =>
+                PluginManager.getPluginDisplayName(platform) ?? platform ?? "";
+            if (!canceled) {
+                setPendingPlugins(supports.map((it) => nameOf(it.platform)));
+            }
             const settled = await Promise.allSettled(
                 supports.map(async (plugin) => {
-                    const request = PluginManager.callPluginDelegateMethod(
-                        { platform: plugin.platform, hash: plugin.hash },
-                        "getMusicAlternatives",
-                        target,
-                        1,
-                        submittedKeyword?.trim() || undefined,
-                    );
-                    // 插件挂住时按时返回空结果，别把整个弹窗拖死
-                    const timeout = delay(PLUGIN_TIMEOUT).then(() => null);
-                    return (await Promise.race([request, timeout])) ?? {
-                        data: [],
-                    };
+                    try {
+                        const request = PluginManager.callPluginDelegateMethod(
+                            { platform: plugin.platform, hash: plugin.hash },
+                            "getMusicAlternatives",
+                            target,
+                            1,
+                            submittedKeyword?.trim() || undefined,
+                        );
+                        // 插件挂住时按时返回空结果，别把整个弹窗拖死
+                        const timeout = delay(PLUGIN_TIMEOUT).then(() => null);
+                        return (await Promise.race([request, timeout])) ?? {
+                            data: [],
+                        };
+                    } finally {
+                        // 这个插件有结果了（或者超时了），从「还在等」里划掉
+                        if (!canceled) {
+                            const name = nameOf(plugin.platform);
+                            setPendingPlugins((prev) =>
+                                prev.filter((it) => it !== name),
+                            );
+                        }
+                    }
                 }),
             );
             const merged: IMusic.IMusicItem[] = [];
@@ -163,7 +184,7 @@ export default function MusicAlternatives(props: IProps) {
         return () => {
             canceled = true;
         };
-    }, [musicItem?.platform, musicItem?.id, pluginKey, submittedKeyword]);
+    }, [musicItem?.platform, musicItem?.id, pluginKey, submittedKeyword, retryNonce]);
 
     const submitKeyword = () => {
         setSubmittedKeyword(keyword.trim() || null);
@@ -216,7 +237,16 @@ export default function MusicAlternatives(props: IProps) {
                 </div>
                 <div className="alternatives-body">
                     {loading ? (
-                        <Loading></Loading>
+                        <div className="alternatives-loading">
+                            <Loading></Loading>
+                            {pendingPlugins.length ? (
+                                <div className="alternatives-loading-hint">
+                                    {t("modal.music_alternatives_searching", {
+                                        plugins: pendingPlugins.join("、"),
+                                    })}
+                                </div>
+                            ) : null}
+                        </div>
                     ) : items.length ? (
                         items.map((item) => {
                             const duration = formatDuration(item.duration);
@@ -278,6 +308,22 @@ export default function MusicAlternatives(props: IProps) {
                             <div className="empty-text">
                                 {emptyText ??
                                     t("modal.music_alternatives_empty")}
+                            </div>
+                            {/**
+                             * 没搜到的时候给个重试的出口。
+                             *
+                             * 网页版的插件调用要绕一圈服务端，服务端刚被唤醒时
+                             * 第一批请求很慢，额度用完就是「没搜到」——
+                             * 但那不代表真的没有，再试一次常常就有结果了。
+                             */}
+                            <div
+                                className="alternatives-retry"
+                                role="button"
+                                onClick={() => {
+                                    setRetryNonce((n) => n + 1);
+                                }}
+                            >
+                                {t("modal.music_alternatives_retry")}
                             </div>
                         </div>
                     )}

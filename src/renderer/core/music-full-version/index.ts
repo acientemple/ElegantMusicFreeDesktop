@@ -12,6 +12,7 @@
 
 import { getMediaPrimaryKey } from "@/common/media-util";
 import { normalizeDuration } from "@/common/duration-util";
+import { isWeb } from "@/renderer/utils/is-web";
 import MusicSheet from "@renderer/core/music-sheet";
 import { getVerifiedDuration } from "@renderer/core/music-duration";
 import PluginManager from "@shared/plugin-manager/renderer";
@@ -38,6 +39,26 @@ export { PREVIEW_MAX_DURATION, pickFullVersion, isPreviewDuration, isPreviewItem
  * 自动换完整版就时灵时不灵。手动「搜索完整播放版本」弹窗也是这个额度。
  */
 export const PLUGIN_SEARCH_TIMEOUT = 8000;
+
+/**
+ * 网页版每个插件的额度（毫秒）。
+ *
+ * 网页版的插件调用要绕一圈服务端：浏览器 → 自己的服务端 → 音乐平台。
+ * 免费 PaaS（Render 免费层）15 分钟不访问就会休眠，
+ * 被唤醒时第一批请求要等几十秒 —— 8 秒的额度会让**所有**插件都判超时，
+ * 表现就是「搜索歌曲」转半天最后说没搜到。
+ */
+export const WEB_PLUGIN_SEARCH_TIMEOUT = 30000;
+
+/**
+ * 当前环境该给每个插件多少时间。
+ *
+ * 桌面版是本地直连插件，8 秒够用；
+ * 网页版多了一跳服务端，得放宽。
+ */
+export function getPluginSearchTimeout() {
+    return isWeb() ? WEB_PLUGIN_SEARCH_TIMEOUT : PLUGIN_SEARCH_TIMEOUT;
+}
 
 /** 已经找到完整版的条目：原条目主键 -> 完整版 */
 const replacementCache = new Map<string, IMusic.IMusicItem>();
@@ -148,7 +169,7 @@ export async function findFullVersion(
     // 每个插件单独兜底：慢插件按「没搜到」处理，不拖累其它插件的结果
     const results = await searchWithPerPluginTimeout<IMusic.IMusicItem>(
         requests,
-        PLUGIN_SEARCH_TIMEOUT,
+        getPluginSearchTimeout(),
     );
     const merged: IMusic.IMusicItem[] = [];
     for (const result of results) {

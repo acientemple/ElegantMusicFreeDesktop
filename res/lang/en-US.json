@@ -292,6 +292,8 @@
     "music_alternatives_origin_tag": "Original Artist",
     "music_alternatives_replaced": "Replaced with the full version",
     "music_alternatives_replace_fail": "Replace failed: {{reason}}",
+    "music_alternatives_searching": "Searching: {{plugins}}",
+    "music_alternatives_retry": "Retry",
     "music_video_search": "Search MV",
     "music_video_search_empty": "No MV found for this song",
     "music_video_search_unsupported": "No plugin supports MV search",
