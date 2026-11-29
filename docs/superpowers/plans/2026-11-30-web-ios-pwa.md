@@ -1,0 +1,144 @@
+# 网页版 iOS PWA 化实施计划
+
+**Goal:** 把网页版部署到公网，在 iPhone 上用 Safari「添加到主屏幕」当本地 App 一样听歌。
+
+**Architecture:** 前端复用桌面版组件树（`src/renderer/`），歌单存浏览器 IndexedDB（复用桌面版 Dexie 实现），
+服务端做成**无状态**的 Node 进程：插件运行时 + 音源代理 `/api/proxy` + 主题包静态资源。
+部署到免费 PaaS（Render / Fly.io），不挂持久卷。
+
+**Tech Stack:** React 18 + TypeScript 5.0、Web Audio API、MediaSession API、Service Worker、Web App Manifest。
+
+**Spec:** `docs/superpowers/specs/2026-11-30-web-ios-pwa-design.md`
+
+## Global Constraints
+
+- **服务端无状态**：歌单、封面、歌词、时长校正都在浏览器本地；服务端只做插件运行时 / 音源代理 / 主题包。
+- **绝不为了可视化让音源播不出来**：不给 `<audio>` 加 `crossOrigin`，不动「全局音量 × 本地增益」模型。
+- **`createMediaElementSource` 一旦调用，元素音频只能经由它到达扬声器**——必须接到 `destination`，且**只在同源时**才用。
+- **新增文案必须同时补 `res/lang/zh-CN.json`、`en-US.json`、`zh-TW.json`**。
+- **提交信息用英文 Conventional Commits**，一件事一个 commit；提交前跑 `npx tsc --noEmit` 与 `npm test`。
+- **公网部署必须配 `MUSICFREE_PROXY_ALLOWLIST`**，否则是开放代理 = SSRF。
+
+---
+
+## 批次 5：歌单仓储切回 IndexedDB ✅
+
+**做了什么**
+
+- 移除 webpack 的 `@renderer/core/music-sheet/backend$` → `http.ts` 与 `@renderer/core/db/song-store$` → `song-store-http.ts` 别名，
+  Web 端歌单改用桌面版 Dexie 实现（`backend/dexie.ts`）。
+- 删除 `src/web/migrate.ts`；新增 `src/web/import-from-server.ts`
+  （`GET /api/library/export` → `fromSnapshot` → 组装备份格式 → 写入本地 Dexie）。
+- 新增 `src/renderer/core/music-sheet/server-import.ts`（桌面空实现）+ `src/web/server-import.ts`（Web 真实现）。
+- 侧边栏「我的歌单」加「从服务器导入歌单」按钮。
+
+**踩到的坑（重要）**
+
+`config/webpack.web.config.ts` 里的 `resolve.alias` **精确匹配项从未生效**：
+代码里的 import 用的是 `@/renderer/...` 前缀，而配置里写的是 `@renderer/...`；
+且精确匹配与 `@renderer` 前缀匹配**并行竞争**，行为不稳定。
+
+改为自定义 `WebModuleReplacementPlugin`（在 `normalModuleFactory.hooks.beforeResolve` 里按原始 request 字符串替换），
+现 electron-log / local-music / server-import 三项替换均实测生效。
+
+**另一条路走不通**：`NormalModuleReplacementPlugin` **不能跨目录替换**——
+替换 `result.resource` 后 loader 匹配与依赖解析基准目录仍按原路径 → 报 `Module parse failed` 与 `Can't resolve './xxx'`。
+
+**幂等性**：同名歌单**合并**而非新建；另配 `mergeDuplicateLocalSheets()` 清理历史重复。
+
+**验证**：全新设备（清空 IndexedDB）自动导入 → 11 个歌单无重复；手动再导入仍 11 个；播放正常（src 走 `/api/proxy`）。
+
+---
+
+## 批次 6：PWA 化 ✅
+
+**做了什么**
+
+- `src/web/index.html`：`manifest` link、`theme-color`、`icon`、`apple-touch-icon`、
+  `apple-mobile-web-app-capable`、`mobile-web-app-capable`、`apple-mobile-web-app-status-bar-style`、
+  `apple-mobile-web-app-title`、`viewport-fit=cover`。
+- 新增 `src/web/public/sw.js`：导航 network-first、静态资源 cache-first、`/api/**` 不缓存、跨域不碰。
+- 新增 `scripts/generate-pwa-assets.js`：产出 `manifest.json`、`icons/*.png`、`sw.js`。
+- 新增 `src/web/components/InstallPrompt.tsx`：iOS「添加到主屏」引导条（iOS 没有 `beforeinstallprompt`）。
+
+**踩到的坑**
+
+Service Worker **第一次注册就失败了**：`registerServiceWorker()` 挂在 `window.addEventListener("load", ...)` 上，
+而 `start()` 里先 `await bootstrap()`——等到这里执行时 `load` 事件**早就触发过了**，监听器永远等不到。
+
+修法：先看 `document.readyState === "complete"`，是就立即注册，否则才挂 load 监听器。
+另外把 `cache.addAll(PRECACHE)` 改成逐个 `cache.add(...).catch()`——一个 404 不该让整个安装失败。
+
+**已知限制**：PWA 图标只有 192×192（`sharp` 原生二进制不可用，没法生成 512×512 maskable）。
+iPhone 主屏图标是 180×180，够用。
+
+---
+
+## 批次 7：iOS 专项 ✅
+
+### 7.1 可视化策略 B 放宽到「blob 或同源」
+
+新增纯函数模块 `src/renderer/core/visualization/analysis/media-origin.ts`
+（`isSameOriginMedia(src, baseUrl, pageOrigin)`，零依赖、可 `node:test` 直测）。
+
+判定规则：
+
+| 音源 | 判定 | 理由 |
+| --- | --- | --- |
+| `blob:` | 同源 | blob URL 继承创建它的文档 origin |
+| `data:` | 同源 | 内联数据，不污染 origin |
+| http/https 且 origin 一致 | 同源 | 网页版的 `/api/proxy?url=...` 走这条 |
+| 页面 origin 不透明（`"null"`） | 不同源 | `file://` 之类没法比较 |
+| 其他 | 不同源 | — |
+
+**桌面端行为不变**：它直连 CDN（跨域）→ 仍正确落到「此音源无法可视化」。
+
+### 7.2 iOS 静音防护（分析器里最要命的一条）
+
+`createMediaElementSource` 之后，元素的音频**只能**经由它到达扬声器。
+而 **AudioContext 处于 `suspended` 时，接上 `destination` 的元素源节点不会出声**——
+等于「为了让可视化有数据，把播放器搞哑了」。
+
+所以策略 B 改成：**context 必须已经 `running` 才接管**。
+还没 running 就先记在 `pendingElementSource` 上，状态保持 `idle`（不是 `unsupported`），
+等 context 恢复后再补接——`readFrame()` 每帧兜底检查一次。
+
+### 7.3 MediaSession 锁屏控制
+
+新增 `src/renderer/core/track-player/media-session.ts`，把散落在
+`audio-controller.ts` 与 `track-player/index.ts` 里的裸调用收拢：
+
+- `setupMediaSessionHandlers()`：注册 play / pause / stop / nexttrack / previoustrack /
+  seekbackward / seekforward / seekto。**每个动作单独 try/catch**——
+  iOS Safari 只认前四个，`seekto` 一类会抛 `NotSupportedError`，
+  一锅端 try/catch 会把同一批里能用的动作也搭进去。
+- `setMediaSessionMetadata()`：锁屏上的标题 / 作者 / 封面。
+  **`artwork.src` 必须是绝对地址**——webpack 打包出来的是 `/static/media/xxx.jpg`，
+  相对路径在 iOS 上取不到图，锁屏显示成空白。
+- `updateMediaSessionPosition()`：锁屏进度条 + 拖动定位。
+
+### 7.4 音频解锁
+
+新增 `src/web/audio-unlock.ts`：在**第一次用户交互**（捕获阶段的
+`pointerdown` / `touchstart` / `keydown`）时做两件事：
+
+1. `audioAnalyzer.resume()`——iOS Safari 上**只有在用户手势里创建的 AudioContext**
+   才可能直接进入 `running`，等到真正要分析时再建就晚了。
+   为此 `resume()` 改成「上下文不存在就现在建」。
+2. `trackPlayer.retryBlockedPlay()`——取源链路是异步的（要向服务端要地址），
+   `play()` 落在手势之外可能被自动播放策略拒掉；拦下就记下来，
+   下一次交互时重试。
+
+**验证**：用 `delete HTMLMediaElement.prototype.captureStream` 模拟 iOS（Safari 完全不支持该 API），
+实测可视化浮层正常出画面（0.93% 像素点亮）、无「此音源无法可视化」提示、
+音频推进正常且未静音；MediaSession `playbackState` 随播放/暂停正确切换。
+
+---
+
+## 批次 8：移动端布局 ⬜
+
+底部 Tab 栏 + 抽屉侧栏 + 竖屏适配。
+
+## 批次 9：部署准备 ⬜
+
+Dockerfile、`render.yaml`、`fly.toml`、代理白名单、部署文档。
