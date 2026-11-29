@@ -149,7 +149,25 @@ Render 后台 → **Blueprints** → New Blueprint Instance → 选本仓库：
    ```
 
 2. 其余的 `render.yaml` 里都声明好了（Dockerfile 构建、`/api/health` 健康检查、
-   所有路径环境变量），Apply 就行。
+   所有路径环境变量、`region: singapore`），Apply 就行。
+
+也可以直接开这个链接进到预填好的蓝图页：
+
+```
+https://dashboard.render.com/blueprint/new?repo=https%3A%2F%2Fgithub.com%2Facientemple%2FElegantMusicFreeDesktop
+```
+
+### 免费层真实限制（2026 年 11 月核实）
+
+| 限制 | 数值 | 对这个项目的影响 |
+| --- | --- | --- |
+| 实例规格 | 512 MB / 0.1 CPU | 装得下 10 个插件，但冷启动会偏慢（首次唤醒可能 1 分钟以上） |
+| 休眠 | 15 分钟无入站流量就休眠 | 手机上点开要等冷启动，别指望秒开 |
+| 文件系统 | **临时**，重启/重新部署即清空 | 服务端那份歌单库会丢；浏览器里的 IndexedDB 不受影响 |
+| 出站带宽 | **每月 5 GB** | **所有音频都走服务端代理**，一首歌 3~5 MB → 约 1000 首/月，自己听够用，别整天挂后台播放 |
+| 数据库 | 免费 Postgres 30 天过期 | 本项目不用数据库，无影响 |
+
+需要持久磁盘 / 常驻 / 更大流量时，Render 的 Starter 实例是 $7/月。
 
 ### 拿到公网地址之后
 
@@ -178,6 +196,26 @@ npm run verify:web-deploy
 它按 Dockerfile 的目录结构在临时目录搭一份、用 Dockerfile 里那套环境变量
 把服务端跑起来，逐个接口验一遍（health / 首页 / manifest / sw.js / 图标 /
 语言包 / 主题 / 插件 / 内置插件播种 / 内置主题播种）。
+
+### 三层验证，各管一段
+
+| 验证 | 命令 | 验的是什么 |
+| --- | --- | --- |
+| 构建阶段（本机等价） | `npm run verify:web-deploy:build` | `npm ci --ignore-scripts` + 两个构建脚本能不能跑通，产物齐不齐 |
+| 运行阶段（生产依赖） | `npm run verify:web-deploy:prod` | 只装生产依赖时服务端能不能起、外部依赖齐不齐、会不会碰原生模块 |
+| 镜像本体（真 Docker） | 推 master 触发 `.github/workflows/docker-verify.yml` | 真 `docker build` + 真容器启动 + 10 项接口断言 |
+| 部署后（公网体检） | `npm run verify:web-deploy:public -- https://<域名>` | 线上是不是跑的那份构建、插件主题有没有播种、代理白名单在公网下是否生效、歌单能不能导出 |
+
+第三层跑在 GitHub Actions（ubuntu runner，自带 Docker，环境和 Render 一致），
+本机不用装 Docker Desktop：
+
+```bash
+gh workflow run docker-verify.yml --repo acientemple/ElegantMusicFreeDesktop
+gh run watch   --repo acientemple/ElegantMusicFreeDesktop
+```
+
+> 真正上线还是建议在有 Docker 的机器上 `docker build` 跑一遍 ——
+> 前两层验的是**逻辑**，第三层才验镜像本身。
 
 ### 用**生产依赖**再验一遍（推荐）
 

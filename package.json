@@ -20,6 +20,8 @@
     "verify:capture": "electron scripts/verify-visualization-capture.js",
     "verify:web-deploy": "node scripts/verify-web-deploy-layout.js",
     "verify:web-deploy:prod": "node scripts/verify-web-deploy-layout.js --prod-deps",
+    "verify:web-deploy:build": "node scripts/verify-web-deploy-build.js",
+    "verify:web-deploy:public": "node scripts/verify-web-deploy-public.js",
     "prepare": "husky"
   },
   "keywords": [],
