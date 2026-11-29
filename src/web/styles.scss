@@ -59,6 +59,30 @@ body {
 /* 桌面版顶栏右上角有「最小化 / 最大化 / 关闭」这类窗口按钮，
    浏览器里没有意义，隐藏掉（详见 Header 组件里的 isWeb 判断）。 */
 
+/* ── 「打开歌曲详情页」按钮常显 ─────────────────────────────
+ *
+ * 桌面版这枚按钮默认 `opacity: 0`，只靠鼠标悬停才显现
+ * （`.music-info-container .open-detail`）。
+ * 网页版这样不行：
+ *
+ *   - 触屏设备压根没有 hover，只能靠 `@media (hover: none)` 兜底；
+ *   - 鼠标用户也得「正好悬停在一个看不见的 44×44 区域」才找得到。
+ *
+ * 所以网页版直接常显（半透明深色底衬），悬停时底衬再加深。
+ *
+ * 选择器加 `html` 前缀抬特异性：桌面版的组件样式是 style-loader 注入的，
+ * 注入顺序在网页版样式之后，同特异性谁后谁赢。
+ */
+html .music-bar-container .music-info-container .open-detail {
+    opacity: 1;
+    color: rgba(255, 255, 255, 0.85);
+    background-color: rgba(0, 0, 0, 0.35);
+
+    &:hover {
+        background-color: rgba(0, 0, 0, 0.55);
+    }
+}
+
 /* ── 移动端布局 ─────────────────────────────────────────────
  *
  * 断点与 `src/web/mobile.ts` 的 MOBILE_BREAKPOINT 必须一致，
