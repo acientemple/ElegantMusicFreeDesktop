@@ -1,7 +1,7 @@
 import {
-    MutableRefObject,
     useCallback,
     useEffect,
+    useLayoutEffect,
     useRef,
     useState,
 } from "react";
@@ -47,6 +47,24 @@ export default function useVirtualList<T>(props: IVirtualListProps<T>) {
     const dataRef = useRef(data);
     dataRef.current = data;
 
+    /**
+     * 调用方每次渲染都会新建 `getScrollElement`，
+     * 所以这里用 ref 存最新的那份，免得 effect 反复重挂。
+     */
+    const resolveRef = useRef<() => HTMLElement | null>();
+    resolveRef.current = getScrollElement
+        ? () => getScrollElement()
+        : () => document.querySelector(scrollElementQuery);
+
+    const offsetRef = useRef(offsetHeight);
+    offsetRef.current = offsetHeight;
+
+    const renderCountRef = useRef(renderCount);
+    renderCountRef.current = renderCount;
+
+    const fallbackRef = useRef(fallbackRenderCount);
+    fallbackRef.current = fallbackRenderCount;
+
     const [virtualItems, setVirtualItems] = useState<IVirtualItem<T>[]>([]);
     const [totalHeight, setTotalHeight] = useState<number>(
         data.length * estimateItemHeight,
@@ -54,12 +72,31 @@ export default function useVirtualList<T>(props: IVirtualListProps<T>) {
 
     const scrollElementRef = useRef<HTMLElement>();
 
+    /** 列表顶部到滚动容器顶部的距离 */
+    function readOffset() {
+        const offset = offsetRef.current;
+        return typeof offset === "number" ? offset : offset();
+    }
+
+    /**
+     * 当前滚动位置。
+     *
+     * 优先用滚动容器自己的位置；容器不可滚（或者压根没找到容器）时，
+     * 退回到页面本身的滚动位置 —— 有些环境下滚的是页面而不是容器，
+     * 只盯着容器会让列表一直停在第一屏。
+     */
+    function readScrollTop() {
+        const element = scrollElementRef.current;
+        if (element && element.scrollHeight > element.clientHeight) {
+            return Math.max(0, (element.scrollTop ?? 0) - readOffset());
+        }
+        return Math.max(0, window.scrollY ?? 0);
+    }
+
     const scrollHandler = useCallback(
         throttle(
             () => {
-                const scrollTop =
-          (scrollElementRef.current?.scrollTop ?? 0) -
-          (typeof offsetHeight === "number" ? offsetHeight : offsetHeight());
+                const scrollTop = readScrollTop();
                 const realData = dataRef.current;
                 const estimizeStartIndex = Math.floor(scrollTop / estimateItemHeight);
                 const startIndex = Math.max(
@@ -67,17 +104,20 @@ export default function useVirtualList<T>(props: IVirtualListProps<T>) {
                     0,
                 );
 
+                /**
+                 * 没有滚动容器时**整列表都渲染出来**。
+                 *
+                 * 之前的做法是截断成 fallbackRenderCount（50 条），
+                 * 于是歌单里 800 首歌在部分环境下只剩前 50 首能看到，
+                 * 后面全是一片空白 —— 看起来就像「歌单坏了」。
+                 */
+                const count = scrollElementRef.current
+                    ? renderCountRef.current
+                    : realData.length;
+
                 setVirtualItems(
                     realData
-                        .slice(
-                            startIndex,
-                            startIndex +
-                (scrollElementRef.current
-                    ? renderCount
-                    : fallbackRenderCount < 0
-                        ? realData.length
-                        : fallbackRenderCount),
-                        )
+                        .slice(startIndex, startIndex + count)
                         .map((item, index) => ({
                             rowIndex: startIndex + index,
                             dataItem: item,
@@ -99,19 +139,30 @@ export default function useVirtualList<T>(props: IVirtualListProps<T>) {
         scrollHandler();
     }, [data]);
 
-    useEffect(() => {
+    /**
+     * 挂上滚动监听。
+     *
+     * 用 useLayoutEffect：它比 useEffect 先跑，
+     * 这样首屏渲染出来就已经是「当前滚动位置对应的窗口」，
+     * 不会先闪一下前 50 条再跳。
+     */
+    useLayoutEffect(() => {
+        // 外面可能已经用 setScrollElement 指定过了，别覆盖
         if (!scrollElementRef.current) {
-            scrollElementRef.current = getScrollElement
-                ? getScrollElement()
-                : document.querySelector(scrollElementQuery);
+            const element = resolveRef.current?.();
+            if (element) {
+                scrollElementRef.current = element;
+            }
         }
-        if (scrollElementRef.current) {
-            scrollElementRef.current.addEventListener("scroll", scrollHandler);
-        }
+        scrollElementRef.current?.addEventListener("scroll", scrollHandler);
+        // 页面本身的滚动也兜一下：有些环境滚的是 window 而不是容器
+        window.addEventListener("scroll", scrollHandler, { passive: true });
+        scrollHandler();
 
         return () => {
             scrollElementRef.current?.removeEventListener?.("scroll", scrollHandler);
-            scrollElementRef.current = null;
+            window.removeEventListener("scroll", scrollHandler);
+            scrollElementRef.current = undefined;
         };
     }, []);
 
@@ -125,12 +176,13 @@ export default function useVirtualList<T>(props: IVirtualListProps<T>) {
     }
 
     function scrollToIndex(index: number, behavior?: ScrollBehavior) {
-        scrollElementRef.current.scrollTo({
-            top:
-        (typeof offsetHeight === "number" ? offsetHeight : offsetHeight()) +
-        estimateItemHeight * index,
-            behavior,
-        });
+        const top = readOffset() + estimateItemHeight * index;
+        const element = scrollElementRef.current;
+        if (element) {
+            element.scrollTo({ top, behavior });
+            return;
+        }
+        window.scrollTo({ top, behavior });
     }
 
     return {

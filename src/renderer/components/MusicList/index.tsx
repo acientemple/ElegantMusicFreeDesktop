@@ -558,7 +558,6 @@ function _MusicList(props: IMusicListProps) {
         >
             <table
                 style={{
-                    height: virtualController.totalHeight + estimizeItemHeight,
                     tableLayout: "fixed",
                 }}
             >
@@ -764,14 +763,28 @@ function _MusicList(props: IMusicListProps) {
                         );
                     })}
                 </tbody>
-                <tfoot
-                    style={{
-                        height:
-                            virtualController.totalHeight -
-                            virtualController.virtualItems.length * estimizeItemHeight,
-                    }}
-                ></tfoot>
             </table>
+            {/**
+             * 虚拟滚动的占位块。
+             *
+             * **不能用一个空的 `<tfoot>` 来撑高度**：
+             * Blink 会把表格的额外高度算到 tfoot 上，WebKit 不会 ——
+             * 多出来的几千像素会被分摊到可见的那几十行上，
+             * 行与行之间被撑开，歌单一长就整片错位（Safari 上尤其明显）。
+             *
+             * 用一个普通的块级元素占位，各浏览器行为一致。
+             */}
+            <div
+                className="music-list--virtual-spacer"
+                style={{
+                    height: Math.max(
+                        0,
+                        virtualController.totalHeight -
+                            virtualController.virtualItems.length *
+                                estimizeItemHeight,
+                    ),
+                }}
+            ></div>
             <Condition
                 condition={musicList.length === 0}
                 falsy={
