@@ -134,6 +134,7 @@ export function setMediaSessionMetadata(
                 ? [
                     {
                         src: artworkUrl,
+                        type: guessImageType(artworkUrl),
                     },
                 ]
                 : [],
@@ -141,6 +142,29 @@ export function setMediaSessionMetadata(
     } catch {
         // 忽略
     }
+}
+
+/**
+ * 从图片地址猜 MIME 类型。
+ *
+ * `MediaMetadata` 的 artwork 带 `type` 时，系统可以少做一次类型嗅探，
+ * 锁屏封面的解码更快。猜不出来就不给这个字段（规范里它是可选的）。
+ */
+function guessImageType(url: string): string | undefined {
+    const path = url.split(/[?#]/)[0]?.toLowerCase() ?? "";
+    if (path.endsWith(".png")) {
+        return "image/png";
+    }
+    if (path.endsWith(".webp")) {
+        return "image/webp";
+    }
+    if (path.endsWith(".gif")) {
+        return "image/gif";
+    }
+    if (path.endsWith(".jpg") || path.endsWith(".jpeg")) {
+        return "image/jpeg";
+    }
+    return undefined;
 }
 
 /** 清空曲目信息 */

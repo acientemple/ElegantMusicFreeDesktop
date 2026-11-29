@@ -233,6 +233,40 @@ Service Worker 对静态资源是「缓存优先 + contenthash 文件名」，�
 **仍然需要 iPhone 真机确认**：刘海机型的安全区数值、WebKit 与 Chromium 的
 层叠实现差异，只能在真机上复核。
 
+### 后台播放与锁屏控制：能做什么、不能做什么
+
+先说结论：**iOS 15.4 起，「加到主屏的 PWA 切后台/锁屏后音频被掐断」这个系统级
+bug 已经修了**（[StackOverflow 的记录](https://stackoverflow.com/questions/60003027/ios-pwa-background-audio-support/71413598)）。
+应用侧要做的只有三件：
+
+| 要求 | 状态 |
+| --- | --- |
+| 媒体元素必须在 DOM 里（游离元素会被当成可回收的后台资源） | ✅ `audio-controller.ts` 里挂到 `document.body` |
+| 必须带 `playsinline`（否则 iOS 当视频接管，尝试全屏播放） | ✅ 同上 |
+| `navigator.mediaSession` 挂上曲目信息与播放控制 | ✅ `media-session.ts` |
+
+本轮补的两处：
+
+1. **`navigator.audioSession.type = "playback"`（iOS 17+）**
+   iOS 把 **Web Audio 的输出默认路由到铃铛通道**，硬件静音开关一拨就没声；
+   `<audio>` 媒体元素走的是**媒体通道**，不受影响（WebKit bug 237322）。
+   网页版的可视化走策略 B（`createMediaElementSource`），音源的音频要经过
+   AudioContext 再出来——**手机上静音开关一拨，开着可视化就听不到歌**。
+   在用户手势里同步把 `audioSession.type` 切成 `playback` 即可（`src/web/audio-unlock.ts`）。
+
+2. **锁屏封面的 MIME 类型**
+   `MediaMetadata` 的 artwork 带上 `type`，系统少做一次类型嗅探。
+
+做不到的：
+
+- **锁屏无限时长播放**：iOS 的系统级限制，不是应用能绕过的。
+  万一被系统打断（来电、Siri、闹钟），控制中心里点一下暂停再点播放，
+  可以强制重建音频上下文恢复播放——这是用户侧的兜底手段。
+- **锁屏 / 控制中心的进度条拖动**：iOS Safari 不支持 `seekto` 动作
+  （`media-session.ts` 里已经逐个 try/catch，不支持的动作直接跳过）。
+
+**仍需真机验证**：iOS 版本、锁屏后是否真的继续播、锁屏封面是否显示。
+
 
 ## 部署方案
 
