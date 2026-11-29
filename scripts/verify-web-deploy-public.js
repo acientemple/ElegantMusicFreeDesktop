@@ -154,22 +154,107 @@ function fail(desc, detail = "") {
     }
 
     // 白名单内的域名不该被自己的守卫挡下（上游自己的 403 会被原样转发，那不算问题）
+    // 用真实存在的 163 音乐 CDN 域名：music.126.net 本身不解析，会误判
     try {
         const res = await fetch(
-            `${base}/api/proxy?url=${encodeURIComponent("https://music.126.net/")}`,
+            `${base}/api/proxy?url=${encodeURIComponent("https://m801.music.126.net/")}`,
         );
         const body = await res.text();
         if (body.includes("host not allowed")) {
-            fail("代理白名单放行", "music.126.net 被挡下了");
+            fail("代理白名单放行", "m801.music.126.net 被挡下了");
+        } else if (res.status === 500) {
+            fail("代理白名单放行", `代理没打通上游：${res.status} ${body.slice(0, 120)}`);
         } else {
-            pass("代理白名单放行", `music.126.net → ${res.status}（上游响应，非本地守卫）`);
+            pass("代理白名单放行", `m801.music.126.net → ${res.status}（已连上上游，非本地守卫）`);
         }
     } catch (e) {
         fail("代理白名单放行", e.message);
     }
+
+    // ── 真实音源走代理 ──
+    // 这条最关键：代理要把插件给的 referer/UA 带上、Host/SNI 用目标域名，
+    // 否则会 500（ERR_TLS_CERT_ALTNAME_INVALID）或被 CDN 拒。
+    await checkRealMedia(base);
 
     console.log(
         failed ? `\n[public] ${failed} 项失败` : "\n[public] 全部通过",
     );
     process.exit(failed ? 1 : 0);
 })();
+
+/**
+ * 找一个能用的插件 → 搜一首歌 → 取音源 → 走代理拉音频字节。
+ */
+async function checkRealMedia(base) {
+    let plugins = [];
+    try {
+        const res = await fetch(`${base}/api/plugins`);
+        const data = await res.json();
+        plugins = Array.isArray(data) ? data : data.plugins || [];
+    } catch {
+        fail("真实音源走代理", "拿不到插件列表");
+        return;
+    }
+
+    // 挑一个支持搜索的插件
+    const target = plugins.find((p) =>
+        /QQ音乐|酷狗|网易/i.test(`${p.platform || ""}${p.name || ""}`),
+    );
+    if (!target) {
+        console.log("[public] WARN 真实音源走代理 → 没有可用的音源插件，跳过");
+        return;
+    }
+
+    const call = async (method, args) => {
+        const res = await fetch(`${base}/api/plugin/call`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+                hash: target.hash,
+                platform: target.platform,
+                method,
+                args,
+            }),
+        });
+        return (await res.json()).result;
+    };
+
+    try {
+        const search = await call("search", ["晴天", "page", 1]);
+        const list = search?.data || search?.list || [];
+        const song = Array.isArray(list) ? list[0] : null;
+        if (!song) {
+            console.log(
+                "[public] WARN 真实音源走代理 → 插件搜索没结果，跳过（插件侧可能限流）",
+            );
+            return;
+        }
+
+        const source = await call("getMediaSource", [song, "standard"]);
+        if (!source?.url) {
+            console.log("[public] WARN 真实音源走代理 → 没取到音源，跳过");
+            return;
+        }
+
+        const res = await fetch(
+            `${base}/api/proxy?url=${encodeURIComponent(source.url)}`,
+            { headers: { range: "bytes=0-65535" } },
+        );
+        const buf = Buffer.from(await res.arrayBuffer());
+        const ct = res.headers.get("content-type") || "";
+        const isAudio =
+            ct.includes("audio") ||
+            ct.includes("mpeg") ||
+            ct.includes("octet-stream");
+        if (isAudio && buf.length > 1024) {
+            pass("真实音源走代理", `${target.platform} → ${res.status} ${ct} ${buf.length}B`);
+        } else {
+            fail(
+                "真实音源走代理",
+                `${res.status} ${ct} ${buf.length}B → ${buf.toString("utf8").slice(0, 120)}`,
+            );
+        }
+    } catch (e) {
+        fail("真实音源走代理", e.message);
+    }
+}

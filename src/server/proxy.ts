@@ -12,6 +12,7 @@
 
 import http from "http";
 import https from "https";
+import net from "net";
 
 /**
  * 域名白名单。
@@ -57,8 +58,11 @@ function safeParse(data: string | null): Record<string, string> {
 /**
  * 浏览器带来的头不能原样转给上游：
  * 逐跳头（connection 之类）会让连接复用出问题，
- * 而 referer / origin / cookie 是本地的，泄露出去没意义。
- * 插件自己给的请求头优先级最高（QQ 音乐要 referer 就是靠它）。
+ * 而 referer / origin / cookie 是浏览器的，泄露出去没意义。
+ *
+ * 但**插件自己给的请求头必须原样保留** —— QQ 音乐的音源要
+ * `referer: https://y.qq.com/` 才不会被 CDN 拒掉。
+ * 所以过滤只作用于浏览器那一层，插件的头在后面覆盖。
  */
 const blockedHeaders = new Set([
     "connection",
@@ -93,26 +97,57 @@ function pickForwardHeaders(
 }
 
 /**
+ * 构造转发给上游的请求参数。
+ *
+ * 两个容易踩的坑都在这儿：
+ *
+ * 1. **Host 必须是目标域名**。
+ *    上游 CDN 靠 Host 路由，发成本站域名会 404；
+ *    更要命的是 Node 的 TLS 证书校验会拿 Host 头的值去比对证书 altnames ——
+ *    用本站域名（比如 musicfree-web.onrender.com）会直接
+ *    `ERR_TLS_CERT_ALTNAME_INVALID`，代理变成 500。
+ * 2. **SNI 要用目标域名**，同理。
+ */
+export function buildForwardOptions(
+    url: string,
+    method: string,
+    browserHeaders: Record<string, string>,
+    pluginHeaders: Record<string, string> = {},
+): {
+        method: string;
+        headers: Record<string, string>;
+        servername?: string;
+    } {
+    const target = new URL(url);
+    return {
+        method,
+        headers: {
+            // 浏览器那一层：去掉逐跳头和本地信息
+            ...pickForwardHeaders(browserHeaders),
+            // 插件那一层：原样保留（referer 之类全靠它）
+            ...pluginHeaders,
+            // Host / SNI 一律用目标域名，放在最后覆盖
+            host: target.host,
+        },
+        // IP 形式的地址不能设 SNI
+        ...(net.isIP(target.hostname) ? {} : { servername: target.hostname }),
+    };
+}
+
+/**
  * 把请求转发到目标地址，响应原样回给客户端。
+ *
+ * @param browserHeaders 浏览器发过来的头（会被过滤掉逐跳头与本地信息）
+ * @param pluginHeaders  插件给的请求头（原样保留，QQ 音乐的 referer 靠它）
  */
 export function forwardRequest(
     clientRes: http.ServerResponse,
     url: string,
     method: string,
-    headers: Record<string, string>,
+    browserHeaders: Record<string, string>,
+    pluginHeaders: Record<string, string> = {},
 ) {
-    let host = headers?.host;
-    if (!host || host.includes("localhost") || host.includes("127.0.0.1")) {
-        host = new URL(url).host;
-    }
-
-    const options = {
-        method,
-        headers: {
-            ...pickForwardHeaders(headers),
-            host,
-        },
-    };
+    const options = buildForwardOptions(url, method, browserHeaders, pluginHeaders);
 
     const protocol = url.startsWith("https") ? https : http;
     const req = protocol.request(url, options, (targetRes) => {
@@ -166,8 +201,13 @@ export function handleProxyRequest(req: http.IncomingMessage, res: http.ServerRe
         return;
     }
 
-    forwardRequest(res, url, method, {
-        ...(req.headers as Record<string, string>),
-        ...(headers as Record<string, string>),
-    });
+    forwardRequest(
+        res,
+        url,
+        method,
+        // 浏览器的头：过滤掉逐跳头与本地信息（referer/origin/cookie）
+        req.headers as Record<string, string>,
+        // 插件自己给的头：原样保留 —— QQ 音乐的音源要 referer 才不会被 CDN 拒
+        headers as Record<string, string>,
+    );
 }
