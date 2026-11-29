@@ -10,17 +10,82 @@
  * - 种子逻辑（内置插件 / 内置主题有没有被拷进数据目录）
  * - 运行期依赖（bundle 在 out/web-server/，node_modules 必须在它上面一层）
  *
- * 用法：node scripts/verify-web-deploy-layout.js
+ * 用法：
+ *   node scripts/verify-web-deploy-layout.js            # 快：用仓库的 node_modules（junction）
+ *   node scripts/verify-web-deploy-layout.js --prod-deps # 慢：只用生产依赖（= 镜像运行阶段）
+ *   node scripts/verify-web-deploy-layout.js --prod-deps --npm-ci  # 慢 + 真跑 npm ci（要联网）
+ *
+ * --prod-deps 才是**镜像里真实发生的事**：Dockerfile 的运行阶段只装生产依赖，
+ * 仓库里完整 node_modules 含 devDependencies，会把「某个包其实是 devDependency」
+ * 这类问题藏起来（比如 electron：桌面版必需，网页版服务端用不上）。
  */
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { spawn } = require("child_process");
+const { spawn, spawnSync } = require("child_process");
 
 const repo = path.resolve(__dirname, "..");
 const sim = path.join(os.tmpdir(), "mf-web-deploy-sim");
 const dataDir = path.join(sim, "data");
 const port = Number(process.env.VERIFY_PORT || 8896);
+/** 慢模式：真装生产依赖，跟 Dockerfile 运行阶段一致 */
+const useProdDeps =
+    process.argv.includes("--prod-deps") || process.env.VERIFY_PROD_DEPS === "1";
+/** 慢模式下再叠加真跑 npm ci（默认走离线按锁文件拷贝，避免依赖网络） */
+const useRealNpmCi =
+    process.argv.includes("--npm-ci") || process.env.VERIFY_NPM_CI === "1";
+
+/**
+ * 按 package-lock.json 把**生产依赖**从仓库的 node_modules 搬进模拟目录。
+ *
+ * 锁文件里每个包都标了 dev:true（只被 devDependencies 依赖），
+ * 把非 dev 的那些按锁文件给出的路径原样复制，得到的目录结构
+ * 与 `npm ci --omit=dev` 一致。
+ *
+ * 跑的是同一个 lockfile 的另一份安装结果，所以不碰网络。
+ */
+function copyProdDepsFromLock() {
+    const lock = JSON.parse(
+        fs.readFileSync(path.join(repo, "package-lock.json"), "utf8"),
+    );
+    const packages = lock.packages || {};
+    let count = 0;
+    const missing = [];
+    const skippedOptional = [];
+    for (const [relPath, info] of Object.entries(packages)) {
+        // 根条目（""）是项目自身，link 条目是 workspace 软链，都不用搬
+        if (!relPath || info.link) continue;
+        if (info.dev) continue;
+        const from = path.join(repo, relPath);
+        const to = path.join(sim, relPath);
+        if (!fs.existsSync(from)) {
+            // 可选依赖常常是平台专属的（比如 macOS 才有 fsevents），
+            // 本机没装是正常的，Linux 镜像里也不会有
+            if (info.optional || info.os || info.cpu) {
+                skippedOptional.push(relPath);
+                continue;
+            }
+            missing.push(relPath);
+            continue;
+        }
+        fs.mkdirSync(path.dirname(to), { recursive: true });
+        fs.cpSync(from, to, { recursive: true, dereference: true });
+        count++;
+    }
+    if (skippedOptional.length) {
+        console.log(
+            `[verify] 跳过本机没有的可选依赖 ${skippedOptional.length} 个：${skippedOptional.join(", ")}`,
+        );
+    }
+    if (missing.length) {
+        console.error(
+            `[verify] 仓库 node_modules 缺这些生产依赖（锁文件里有）：${missing.join(", ")}`,
+        );
+        console.error("[verify] 先跑一次 npm ci 再验证");
+        process.exit(1);
+    }
+    return count;
+}
 
 function copyDir(from, to) {
     fs.cpSync(from, to, { recursive: true });
@@ -40,11 +105,51 @@ copyDir(path.join(repo, "deploy", "plugins"), path.join(sim, "plugins"));
 
 // 运行期依赖：服务端 bundle 把第三方包留成外部引用，
 // node_modules 必须能从 bundle 往上找得到（镜像里是 /app/node_modules）
-fs.symlinkSync(
-    path.join(repo, "node_modules"),
-    path.join(sim, "node_modules"),
-    "junction",
-);
+if (useProdDeps) {
+    // 与 Dockerfile 运行阶段对齐：只装生产依赖。
+    //
+    // 默认走「离线按锁文件拷贝」：从 package-lock.json 里挑出所有非 dev 的包，
+    // 按锁文件里的路径原样搬过来 —— 得到的目录结构等价于 `npm ci --omit=dev`，
+    // 但不依赖网络（本机 npm 源偶尔 ECONNRESET）。
+    //
+    // 想跑真正的 npm 安装（CI / 有网环境）就加 --npm-ci。
+    if (useRealNpmCi) {
+        fs.copyFileSync(
+            path.join(repo, "package.json"),
+            path.join(sim, "package.json"),
+        );
+        fs.copyFileSync(
+            path.join(repo, "package-lock.json"),
+            path.join(sim, "package-lock.json"),
+        );
+        console.log("[verify] 慢模式：npm ci --omit=dev --ignore-scripts …");
+        const install = spawnSync(
+            "npm",
+            [
+                "ci",
+                "--omit=dev",
+                "--ignore-scripts",
+                "--no-audit",
+                "--no-fund",
+                "--prefer-offline",
+            ],
+            { cwd: sim, stdio: "inherit", shell: process.platform === "win32" },
+        );
+        if (install.status !== 0) {
+            console.error("[verify] 生产依赖安装失败，模拟中止");
+            process.exit(1);
+        }
+    } else {
+        const copied = copyProdDepsFromLock();
+        console.log(`[verify] 慢模式：按锁文件离线拷贝生产依赖 ${copied} 个`);
+    }
+} else {
+    fs.symlinkSync(
+        path.join(repo, "node_modules"),
+        path.join(sim, "node_modules"),
+        "junction",
+    );
+}
 
 const bundledPlugins = fs
     .readdirSync(path.join(sim, "plugins"))
@@ -141,6 +246,45 @@ setTimeout(async () => {
         `[verify] ${themeOk ? "PASS" : "FAIL"} 内置主题播种 → ${themes.join(", ")}`,
     );
 
+    // ── 静态断言：bundle 的每个外部依赖都得在当前 node_modules 里解析得到 ──
+    // 镜像里只有生产依赖，所以这一步直接对应「Docker 启动后会不会 MODULE_NOT_FOUND」
+    const externals = collectExternals(
+        path.join(sim, "out", "web-server", "index.js"),
+    );
+    const unresolved = [];
+    for (const name of externals) {
+        // electron 由服务端自带的替身接管（src/server/stubs/electron.ts），
+        // bundle 里出现这个名字只是替身文件里的注释，不是真实 require
+        if (STUBBED_EXTERNALS.has(name)) continue;
+        try {
+            require.resolve(name, { paths: [sim] });
+        } catch {
+            unresolved.push(name);
+        }
+    }
+    if (unresolved.length) {
+        failed++;
+    }
+    console.log(
+        `[verify] ${
+            unresolved.length ? "FAIL" : "PASS"
+        } 运行期外部依赖可解析 → ${externals.length} 个` +
+            (unresolved.length ? `，缺 ${unresolved.join(", ")}` : ""),
+    );
+
+    // 镜像里 --ignore-scripts 不编译原生模块，服务端不能依赖它们
+    const nativeUsed = externals.filter((name) =>
+        NATIVE_BUILD_EXTERNALS.has(name),
+    );
+    if (nativeUsed.length) {
+        failed++;
+    }
+    console.log(
+        `[verify] ${
+            nativeUsed.length ? "FAIL" : "PASS"
+        } 不依赖需编译的原生模块 → ${nativeUsed.length ? nativeUsed.join(", ") : "无"}`,
+    );
+
     console.log("--- 服务端日志 ---");
     console.log(output.trim());
 
@@ -156,7 +300,7 @@ setTimeout(async () => {
     try {
         fs.unlinkSync(path.join(sim, "node_modules"));
     } catch {
-        // 已经不在了
+        // 已经不在了（慢模式下是真实目录，会被整体删掉）
     }
     try {
         fs.rmSync(sim, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
@@ -167,3 +311,40 @@ setTimeout(async () => {
     console.log(failed ? `\n[verify] ${failed} 项失败` : "\n[verify] 全部通过");
     process.exit(failed ? 1 : 0);
 }, 6000);
+
+/**
+ * 这些包在服务端有自带的替身，不要求真的装在 node_modules 里。
+ */
+const STUBBED_EXTERNALS = new Set(["electron"]);
+
+/**
+ * 需要编译原生模块的包。
+ *
+ * 镜像里 `npm ci --ignore-scripts` 不会编译它们（slim 镜像没有工具链），
+ * 装了也没有 .node 产物 —— 服务端一旦 require 它们就会在启动时炸。
+ * 网页版用不到 sqlite（那套是死代码），图片处理也不走 sharp。
+ */
+const NATIVE_BUILD_EXTERNALS = new Set(["better-sqlite3", "sharp"]);
+
+/**
+ * 收集服务端 bundle 里**真实的**外部 require（排除注释里的字样与 Node 内置模块）。
+ */
+function collectExternals(bundlePath) {
+    const src = fs.readFileSync(bundlePath, "utf8");
+    const builtins = new Set(require("module").builtinModules);
+    const names = new Set();
+    const re = /require\(\s*["']([^"']+)["']\s*\)/g;
+    let m;
+    while ((m = re.exec(src)) !== null) {
+        const name = m[1];
+        // 相对路径 / 绝对路径 / 仓库内部别名 → 不是 npm 包
+        if (name.startsWith(".") || path.isAbsolute(name)) continue;
+        if (name.startsWith("@/") || name.startsWith("@shared/")) continue;
+        const top = name.startsWith("@")
+            ? name.split("/").slice(0, 2).join("/")
+            : name.split("/")[0];
+        if (builtins.has(top) || builtins.has(name)) continue;
+        names.add(top);
+    }
+    return [...names].sort();
+}
