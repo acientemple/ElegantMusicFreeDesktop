@@ -25,13 +25,19 @@ const allowList = (process.env.MUSICFREE_PROXY_ALLOWLIST || "")
     .map((it) => it.trim().toLowerCase())
     .filter(Boolean);
 
-export function isProxyAllowed(url: string): boolean {
-    if (!allowList.length) {
+/**
+ * 这个地址能不能走代理。
+ *
+ * @param list 白名单（域名后缀）。默认读环境变量；
+ *   传参是为了能单测 —— 环境变量在模块求值时就固定了，改不动。
+ */
+export function isProxyAllowed(url: string, list = allowList): boolean {
+    if (!list.length) {
         return true;
     }
     try {
         const host = new URL(url).hostname.toLowerCase();
-        return allowList.some((suffix) => host === suffix || host.endsWith("." + suffix));
+        return list.some((suffix) => host === suffix || host.endsWith("." + suffix));
     } catch {
         return false;
     }

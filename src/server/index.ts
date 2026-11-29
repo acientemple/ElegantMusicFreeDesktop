@@ -120,13 +120,18 @@ const libraryStore = new LibraryStore(
 );
 
 /**
- * 首次启动时把桌面版的插件复制过来。
+ * 首次启动时把插件复制过来。
  *
- * 桌面版的插件在 %APPDATA%\MusicFree\musicfree-plugins，
- * 服务端的数据目录是另一处（默认 ~/.musicfree-web），所以第一次要搬一次，
- * 省得用户还得手动往服务器上装插件。
+ * 两个来源，按顺序试：
+ *
+ * 1. `MUSICFREE_BUILTIN_PLUGINS` —— 部署包里自带的插件目录。
+ *    Docker / PaaS 部署时插件得跟着镜像走，这是唯一的路径
+ *    （桌面版的插件目录在 PaaS 机器上不存在）。
+ * 2. 桌面版的插件目录 —— 本地开发时省得用户手动往服务端装插件。
+ *
+ * 插件目录里已经有 .js 就不动了（用户后来自己装的插件优先）。
  */
-async function seedPluginsFromDesktop() {
+async function seedPlugins() {
     const pluginDir = path.join(dataDir, "musicfree-plugins");
     try {
         await fsp.mkdir(pluginDir, { recursive: true });
@@ -138,6 +143,31 @@ async function seedPluginsFromDesktop() {
         return;
     }
 
+    // 1. 部署包里自带的插件
+    const builtinDir = process.env.MUSICFREE_BUILTIN_PLUGINS;
+    if (builtinDir) {
+        try {
+            const files = (await fsp.readdir(builtinDir)).filter((it) =>
+                it.endsWith(".js"),
+            );
+            if (files.length) {
+                for (const file of files) {
+                    await fsp.copyFile(
+                        path.join(builtinDir, file),
+                        path.join(pluginDir, file),
+                    );
+                }
+                console.log(
+                    `[server] 已导入 ${files.length} 个内置插件：${builtinDir}`,
+                );
+                return;
+            }
+        } catch {
+            // 目录不存在就继续找下一个来源
+        }
+    }
+
+    // 2. 桌面版的插件目录
     const candidates = [
         process.env.MUSICFREE_DESKTOP_USERDATA,
         process.platform === "win32"
@@ -167,7 +197,7 @@ async function seedPluginsFromDesktop() {
 
 async function setupRuntime() {
     await AppConfig.setup(fakeWindowManager);
-    await seedPluginsFromDesktop();
+    await seedPlugins();
     await seedBuiltinThemes();
     await PluginManager.setup(fakeWindowManager);
     await PluginManager.loadAllPlugins();
