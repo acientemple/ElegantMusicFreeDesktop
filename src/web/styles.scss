@@ -182,7 +182,9 @@ html .music-bar-container .music-info-container .open-detail {
             }
         }
 
-        /* 其他按钮：只留音量与播放列表，其余在窄屏里放不下 */
+        /* 其他按钮：窄屏里放不下，只留「播放模式 / 音量 / 播放列表」。
+           播放模式（循环 / 单曲 / 随机）是核心播放控制，不能藏 ——
+           之前被一起藏掉了，手机上根本没法切模式。 */
         & .music-extra {
             width: auto;
             margin-right: 6px;
@@ -191,9 +193,31 @@ html .music-bar-container .music-info-container .open-detail {
                 margin-left: 8px;
             }
 
-            & .extra-btn:not([data-role="volume"]):not([data-role="playlist"]) {
+            & .extra-btn:not([data-role="volume"]):not([data-role="playlist"]):not([data-role="repeat"]) {
                 display: none;
             }
+        }
+    }
+
+    /* 歌单页顶部的「播放 / 添加」按钮与搜索框。
+       桌面版是左右并排（按钮在左、搜索框 280px 在右），
+       窄屏下 280px 的搜索框会把按钮挤成竖排（一字一行）。 */
+    html .music-sheetlike-view--body-container .operations {
+        flex-wrap: wrap;
+        row-gap: 12px;
+
+        & .buttons {
+            flex-shrink: 0;
+
+            & .option-button {
+                flex-shrink: 0;
+                white-space: nowrap;
+            }
+        }
+
+        /* 搜索框换到下一行，占满整行 */
+        & .search-in-music-list-container {
+            width: 100%;
         }
     }
 
