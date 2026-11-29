@@ -34,6 +34,7 @@ import {
     fetchServerLibraryStatus,
     importLibraryFromServer,
 } from "./import-from-server";
+import { setupAudioUnlock } from "./audio-unlock";
 
 setAutoFreeze(false);
 
@@ -67,6 +68,8 @@ export default async function () {
     startVisualizationService();
     // 可视化浮层的显隐跟着配置走，与桌面版的独立窗口一个语义
     initVisualizationOverlay(!!AppConfig.getConfig("visualization.enabled"));
+    // iOS Safari 的音频解锁：第一次用户手势时建 AudioContext、重试被拦下的播放
+    setupAudioUnlock();
     // 音源代理在服务端本体上，这里只是登记一下
     ServiceManager.setup();
 

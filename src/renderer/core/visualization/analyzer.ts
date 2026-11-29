@@ -1,5 +1,6 @@
 import { mapToLogBins } from "./analysis/log-bins.ts";
 import { BeatDetector } from "./analysis/beat-detector.ts";
+import { isSameOriginMedia } from "./analysis/media-origin.ts";
 
 /**
  * 分析器状态。
@@ -41,6 +42,10 @@ export interface IAudioEnvironment {
         element: HTMLMediaElement,
     ): MediaElementAudioSourceNode;
     createAnalyser(context: AudioContext): AnalyserNode;
+    /** 页面自身的 origin（如 https://xxx.onrender.com） */
+    pageOrigin(): string;
+    /** 相对地址的解析基准（通常是 document.baseURI） */
+    baseUrl(): string;
 }
 
 export const defaultAudioEnvironment: IAudioEnvironment = {
@@ -51,6 +56,12 @@ export const defaultAudioEnvironment: IAudioEnvironment = {
     createMediaElementSource: (context, element) =>
         context.createMediaElementSource(element),
     createAnalyser: (context) => context.createAnalyser(),
+    pageOrigin: () =>
+        typeof window !== "undefined" ? window.location.origin : "null",
+    baseUrl: () =>
+        typeof document !== "undefined"
+            ? document.baseURI
+            : "http://localhost/",
 };
 
 /**
@@ -61,9 +72,11 @@ export const defaultAudioEnvironment: IAudioEnvironment = {
  * - **A（首选）** `captureStream()` → MediaStreamSource → AnalyserNode。
  *   完全不介入主播放器的音频链路：跨域不静音、现有音量模型零影响、
  *   分析用的 AudioContext 不接 destination。
- * - **B（回退）** 只在元素是同源 `blob:` URL 时才用
+ * - **B（回退）** 只在元素是 `blob:` 或**与页面同源**时才用
  *   `createMediaElementSource()`。跨域走这条路会让**整个播放器静音**，
- *   所以非 blob 直接判定不可用。
+ *   所以非同源直接判定不可用。
+ *   （iOS Safari 不支持 `captureStream()`，策略 B 是它唯一的路；
+ *   网页版的音源走同源代理 `/api/proxy?url=...`，正好满足同源条件。）
  * - 两者都不成 → 进入"无数据"状态，`available = false`，
  *   由界面明确告知用户「此音源无法可视化」，而不是静默冻结。
  */
@@ -88,6 +101,20 @@ export class AudioAnalyzer {
 
     private element: HTMLMediaElement | null = null;
     private state: IAnalyzerState = "idle";
+
+    /**
+     * 策略 B 还没接上的元素。
+     *
+     * 出现这种情况只有一个原因：AudioContext 当时是 suspended
+     * （浏览器自动播放策略），不能贸然接管元素音频——接了会静音。
+     * context 恢复之后由 readFrame() 补接。
+     */
+    private pendingElementSource: HTMLMediaElement | null = null;
+
+    /** 等待 AudioContext 恢复时的重试次数上限 */
+    private static readonly MAX_CONTEXT_RETRY = 5;
+    /** 当前这一轮 attach 已经重试过几次 */
+    private contextRetry = 0;
 
     /** 复用的缓冲区，避免每帧分配 */
     private readonly frequencyBuffer = new Uint8Array(2048);
@@ -116,6 +143,7 @@ export class AudioAnalyzer {
         this.detach();
 
         this.element = mediaElement;
+        this.contextRetry = 0;
 
         // ── 策略 A：captureStream ──
         try {
@@ -148,43 +176,113 @@ export class AudioAnalyzer {
             // 走下面的回退判定
         }
 
-        // ── 策略 B：仅限同源 blob URL ──
-        const isBlob = (mediaElement.src ?? "").startsWith("blob:");
-        if (isBlob) {
-            try {
-                const ctx = this.ensureContext();
-                let source: MediaElementAudioSourceNode;
-                if (
-                    this.mediaElementSource &&
-                    this.mediaElementSourceOwner === mediaElement
-                ) {
-                    // 复用：createMediaElementSource 对同一元素只能调一次，
-                    // 第二次会抛 InvalidStateError
-                    source = this.mediaElementSource;
-                } else {
-                    source = this.env.createMediaElementSource(
-                        ctx,
-                        mediaElement,
-                    );
-                    this.mediaElementSource = source;
-                    this.mediaElementSourceOwner = mediaElement;
-                    // 必须接回 destination，否则播放器会静音
-                    source.connect(ctx.destination);
-                }
-                const analyser = this.env.createAnalyser(ctx);
-                analyser.fftSize = 4096;
-                analyser.smoothingTimeConstant = 0.75;
-                source.connect(analyser);
-                this.analyser = analyser;
-                this.state = "ok";
-                this.beatDetector.reset();
-                return;
-            } catch {
-                // 落到不可用状态
-            }
+        // ── 策略 B：blob 或同源 ──
+        if (this.tryElementSource(mediaElement)) {
+            return;
+        }
+        if (this.pendingElementSource) {
+            // AudioContext 还没跑起来，等它恢复后再补接（不是「无法可视化」）
+            this.state = "idle";
+            return;
         }
 
         this.state = "unsupported";
+    }
+
+    /**
+     * 策略 B：用 `createMediaElementSource()` 接管元素音频。
+     *
+     * 只在「确定同源」时才能用——这个 API 一旦调用，元素的音频就只能
+     * 经由它到达扬声器，跨域会让整个播放器静音。
+     *
+     * iOS Safari 还有一个坑：AudioContext 处于 suspended 时，
+     * 接上 destination 的元素源节点不会出声（等于静音）。
+     * 所以必须等 context 真的 running 了才能接管，
+     * 否则先记下来，等 context 恢复后再补。
+     *
+     * @returns 是否已经接管成功
+     */
+    private tryElementSource(mediaElement: HTMLMediaElement): boolean {
+        const src = mediaElement.currentSrc || mediaElement.src || "";
+        if (
+            !isSameOriginMedia(
+                src,
+                this.env.baseUrl(),
+                this.env.pageOrigin(),
+            )
+        ) {
+            return false;
+        }
+
+        const ctx = this.ensureContext();
+
+        // context 没跑起来就先不接管：接管了反而会让播放器静音
+        if (ctx.state !== "running") {
+            this.pendingElementSource = mediaElement;
+            this.scheduleContextRetry(mediaElement);
+            return false;
+        }
+
+        try {
+            let source: MediaElementAudioSourceNode;
+            if (
+                this.mediaElementSource &&
+                this.mediaElementSourceOwner === mediaElement
+            ) {
+                // 复用：createMediaElementSource 对同一元素只能调一次，
+                // 第二次会抛 InvalidStateError
+                source = this.mediaElementSource;
+            } else {
+                source = this.env.createMediaElementSource(
+                    ctx,
+                    mediaElement,
+                );
+                this.mediaElementSource = source;
+                this.mediaElementSourceOwner = mediaElement;
+                // 必须接回 destination，否则播放器会静音
+                source.connect(ctx.destination);
+            }
+            const analyser = this.env.createAnalyser(ctx);
+            analyser.fftSize = 4096;
+            analyser.smoothingTimeConstant = 0.75;
+            source.connect(analyser);
+            this.analyser = analyser;
+            this.pendingElementSource = null;
+            this.state = "ok";
+            this.beatDetector.reset();
+            return true;
+        } catch {
+            // 落到不可用状态
+            return false;
+        }
+    }
+
+    /**
+     * 试着把 AudioContext 恢复过来，恢复好了就补接策略 B。
+     *
+     * 浏览器要求 AudioContext 处于 running 才会产出数据，
+     * 而没有用户激活时 `resume()` 可能一直挂着——所以重试次数有上限，
+     * 剩下的交给 readFrame() 每帧兜底。
+     */
+    private scheduleContextRetry(mediaElement: HTMLMediaElement) {
+        if (this.contextRetry >= AudioAnalyzer.MAX_CONTEXT_RETRY) {
+            return;
+        }
+        this.contextRetry++;
+        const ctx = this.context;
+        if (!ctx) {
+            return;
+        }
+        void Promise.resolve(ctx.resume?.()).then(
+            () => {
+                if (this.element === mediaElement) {
+                    this.tryElementSource(mediaElement);
+                }
+            },
+            () => {
+                // 恢复失败（还没有用户激活）：等下一次 attach 或读帧时再试
+            },
+        );
     }
 
     /**
@@ -208,6 +306,7 @@ export class AudioAnalyzer {
         this.sourceNode = null;
         this.analyser = null;
         this.element = null;
+        this.pendingElementSource = null;
         // idle 不是 unsupported：换歌期间只是暂时没有数据，不该提示用户
         this.state = "idle";
         this.beatDetector.reset();
@@ -220,11 +319,15 @@ export class AudioAnalyzer {
      * 而新建的 context 在没有用户激活时是 suspended 的 —— 表现就是
      * 「可视化没反应」（level 恒为 0）。
      *
+     * iOS Safari 更严格：**只有在用户手势里创建的 AudioContext**
+     * 才可能直接进入 running。所以这里在上下文还不存在时就把它建出来，
+     * 让调用方（网页版的首次手势解锁）能在手势里完成创建 + 恢复。
+     *
      * 桌面版（Electron）没有这个限制，这里调用是安全的空操作。
-     * 网页版由用户在「可视化」按钮上的真实点击来触发本方法。
      */
     public resume(): void {
-        void this.context?.resume?.();
+        const ctx = this.ensureContext();
+        void ctx.resume?.();
     }
 
     /**
@@ -241,6 +344,12 @@ export class AudioAnalyzer {
         // 恢复就会成功，分析随即出数据。
         if (this.context?.state === "suspended") {
             this.resume();
+        }
+
+        // 策略 B 之前因为 context 是 suspended 而没能接管元素音频，
+        // 现在 context 跑起来了就补上。
+        if (this.pendingElementSource && this.context?.state === "running") {
+            this.tryElementSource(this.pendingElementSource);
         }
 
         if (!this.isAvailable || !this.analyser || !this.element) {

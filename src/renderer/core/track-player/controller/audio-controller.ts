@@ -11,8 +11,12 @@ import ServiceManager from "@shared/service-manager/renderer";
 import ControllerBase from "@renderer/core/track-player/controller/controller-base";
 import { ErrorReason } from "@renderer/core/track-player/enum";
 import Dexie from "dexie";
-import voidCallback from "@/common/void-callback";
 import { IAudioController } from "@/types/audio-controller";
+import {
+    clearMediaSessionMetadata,
+    setMediaSessionMetadata,
+    setMediaSessionPlaybackState,
+} from "@renderer/core/track-player/media-session";
 import Promise = Dexie.Promise;
 
 
@@ -95,17 +99,17 @@ class AudioController extends ControllerBase implements IAudioController {
         ////// events
         this.audio.onplaying = () => {
             this.playerState = PlayerState.Playing;
-            navigator.mediaSession.playbackState = "playing";
+            setMediaSessionPlaybackState("playing");
         };
 
         this.audio.onpause = () => {
             this.playerState = PlayerState.Paused;
-            navigator.mediaSession.playbackState = "paused";
+            setMediaSessionPlaybackState("paused");
         };
 
         this.audio.onerror = (event) => {
             this.playerState = PlayerState.Paused;
-            navigator.mediaSession.playbackState = "paused";
+            setMediaSessionPlaybackState("paused");
             this.onError?.(ErrorReason.EmptyResource, event as any);
         };
 
@@ -272,7 +276,14 @@ class AudioController extends ControllerBase implements IAudioController {
 
     play(): void {
         if (this.hasSource) {
-            this.audio.play().catch(voidCallback);
+            this.audio.play().catch((e) => {
+                // 浏览器的自动播放策略：没有用户手势时会被拒绝
+                // （iOS Safari 尤其严格）。把这件事告诉上层，
+                // 让它能在用户下一次交互时重试。
+                if (e?.name === "NotAllowedError") {
+                    this.onPlayBlocked?.();
+                }
+            });
         }
     }
 
@@ -282,8 +293,8 @@ class AudioController extends ControllerBase implements IAudioController {
         this.audio.removeAttribute("src");
         // 残留的跳转请求属于上一首歌，留着会被下一首的 loadedmetadata 套用
         this.pendingSeek = null;
-        navigator.mediaSession.metadata = null;
-        navigator.mediaSession.playbackState = "none";
+        clearMediaSessionMetadata();
+        setMediaSessionPlaybackState("none");
         this.resetStallWatch();
     }
 
@@ -334,16 +345,12 @@ class AudioController extends ControllerBase implements IAudioController {
         this.resetStallWatch();
 
         // 1. update metadata
-        navigator.mediaSession.metadata = new MediaMetadata({
-            title: musicItem.title,
-            artist: musicItem.artist,
-            album: musicItem.album,
-            artwork: [
-                {
-                    src: musicItem.artwork ?? albumImg,
-                },
-            ],
-        });
+        setMediaSessionMetadata(
+            musicItem.title,
+            musicItem.artist,
+            musicItem.album,
+            musicItem.artwork ?? albumImg,
+        );
 
         // 2. reset track
         this.playerState = PlayerState.None;
@@ -352,7 +359,7 @@ class AudioController extends ControllerBase implements IAudioController {
         // 换歌了，上一首遗留的跳转不能带到新歌上
         // （本首歌自己的续播位置由 setTrack 在设好音源后再 seekTo）
         this.pendingSeek = null;
-        navigator.mediaSession.playbackState = "none";
+        setMediaSessionPlaybackState("none");
     }
 
     setTrackSource(trackSource: IMusic.IMusicSource, musicItem: IMusic.IMusicItem): void {
@@ -360,16 +367,12 @@ class AudioController extends ControllerBase implements IAudioController {
         this.resetStallWatch();
 
         // 1. update metadata
-        navigator.mediaSession.metadata = new MediaMetadata({
-            title: musicItem.title,
-            artist: musicItem.artist,
-            album: musicItem.album,
-            artwork: [
-                {
-                    src: musicItem.artwork ?? albumImg,
-                },
-            ],
-        });
+        setMediaSessionMetadata(
+            musicItem.title,
+            musicItem.artist,
+            musicItem.album,
+            musicItem.artwork ?? albumImg,
+        );
 
 
         // 2. convert url and headers

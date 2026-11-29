@@ -26,7 +26,14 @@ self.addEventListener("install", (event) => {
     event.waitUntil(
         caches
             .open(CACHE_NAME)
-            .then((cache) => cache.addAll(PRECACHE))
+            .then((cache) =>
+                // 逐个加：一个 404 不该让整个安装失败
+                Promise.all(
+                    PRECACHE.map((url) =>
+                        cache.add(url).catch(() => undefined),
+                    ),
+                ),
+            )
             .then(() => self.skipWaiting()),
     );
 });

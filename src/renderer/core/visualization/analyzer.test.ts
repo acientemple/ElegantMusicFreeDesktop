@@ -37,6 +37,12 @@ function createFakeEnv(options: {
     audioTracks?: number;
     frequency?: number[];
     timeDomain?: number[];
+    /** 页面自身的 origin */
+    pageOrigin?: string;
+    /** 相对地址的解析基准 */
+    baseUrl?: string;
+    /** AudioContext 初始状态 */
+    contextState?: AudioContextState;
 }) {
     const calls: string[] = [];
     const frequency = options.frequency ?? [];
@@ -54,7 +60,7 @@ function createFakeEnv(options: {
             calls.push("createAudioContext");
             return {
                 sampleRate: 48000,
-                state: "running",
+                state: options.contextState ?? "running",
                 destination: {},
                 resume: async (): Promise<void> => undefined,
                 createMediaStreamSource: () => {
@@ -91,6 +97,9 @@ function createFakeEnv(options: {
             calls.push("createAnalyser");
             return analyser;
         },
+        pageOrigin: () => options.pageOrigin ?? "https://musicfree.example.com",
+        baseUrl: () =>
+            options.baseUrl ?? "https://musicfree.example.com/index.html",
     };
 
     const mediaElement = {
@@ -280,4 +289,53 @@ test("重新绑定同一元素时复用已有的元素源（该 API 对同一元
         1,
         "重复调用 createMediaElementSource 会抛 InvalidStateError",
     );
+});
+
+test("同源音源（非 blob）在 captureStream 不可用时回退到策略 B", () => {
+    // iOS Safari 没有 captureStream，网页版的音源是同源代理地址，
+    // 必须能靠策略 B 拿到频谱
+    const { env, calls, mediaElement } = createFakeEnv({
+        captureError: new Error("captureStream is not supported"),
+    });
+    (mediaElement as unknown as { src: string }).src =
+        "https://musicfree.example.com/api/proxy?url=https%3A%2F%2Fcdn.x.com%2Fa.mp3";
+    const analyzer = new AudioAnalyzer(env);
+
+    analyzer.attach(mediaElement);
+    assert.equal(analyzer.status, "ok");
+    assert.ok(calls.includes("createMediaElementSource"), "同源音源应走策略 B");
+});
+
+test("跨域且非 blob 的音源仍然判定为不可用", () => {
+    const { env, calls, mediaElement } = createFakeEnv({
+        captureError: new Error("cross-origin"),
+    });
+    (mediaElement as unknown as { src: string }).src =
+        "https://cdn.other.com/a.mp3";
+    const analyzer = new AudioAnalyzer(env);
+
+    analyzer.attach(mediaElement);
+    assert.equal(analyzer.status, "unsupported");
+    assert.ok(
+        !calls.includes("createMediaElementSource"),
+        "跨域走 createMediaElementSource 会让播放器静音",
+    );
+});
+
+test("AudioContext 处于 suspended 时不接管元素音频——接了会静音", () => {
+    const { env, calls, mediaElement } = createFakeEnv({
+        audioTracks: 0,
+        contextState: "suspended",
+    });
+    const analyzer = new AudioAnalyzer(env);
+
+    analyzer.attach(mediaElement);
+
+    // 此时不该创建元素源（context 没跑，接上 destination 就是静音）
+    assert.ok(
+        !calls.includes("createMediaElementSource"),
+        "context 还没 running 就接管元素音频会导致播放器静音",
+    );
+    // 也不该说「无法可视化」——只是暂时没数据
+    assert.equal(analyzer.status, "idle");
 });

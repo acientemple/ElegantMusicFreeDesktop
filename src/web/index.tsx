@@ -111,16 +111,25 @@ function BootstrapComponent(): null {
  * 作用是离线时还能打开应用壳（界面在，歌单也在本地 IndexedDB 里）。
  * Service Worker 只在安全上下文里可用（HTTPS 或 localhost），
  * 不满足就静默跳过 —— 不能因此让应用起不来。
+ *
+ * 注意：`start()` 里先 `await bootstrap()`，等到这里执行时
+ * `window.load` **可能早就触发过了**——再挂 load 监听器就永远等不到。
+ * 所以要先看 readyState。
  */
 function registerServiceWorker() {
     if (!("serviceWorker" in navigator)) {
         return;
     }
-    window.addEventListener("load", () => {
+    const register = () => {
         navigator.serviceWorker.register("/sw.js").catch((e) => {
             console.warn("[web] Service Worker 注册失败", e);
         });
-    });
+    };
+    if (document.readyState === "complete") {
+        register();
+        return;
+    }
+    window.addEventListener("load", register, { once: true });
 }
 
 /**

@@ -69,6 +69,11 @@ export interface IAudioController {
     onVolumeChange?: (volume: number) => void;
     // 速度改变
     onSpeedChange?: (speed: number) => void;
+    /**
+     * 播放被浏览器策略拦下（没有用户手势）。
+     * 上层可以在用户下一次交互时重试。
+     */
+    onPlayBlocked?: () => void;
 
 }
 

@@ -50,6 +50,10 @@ import {
 } from "@renderer/core/music-full-version";
 import { i18n } from "@/shared/i18n/renderer";
 import { toast } from "react-toastify";
+import {
+    setupMediaSessionHandlers,
+    updateMediaSessionPosition,
+} from "@renderer/core/track-player/media-session";
 
 const {
     musicQueueStore,
@@ -168,6 +172,14 @@ class TrackPlayer {
 
     /** 当前歌曲已经因为「音源中断」换过几次源了，防止无限重试 */
     private sourceRecoveryCount = 0;
+
+    /**
+     * 上一次播放是不是被浏览器的自动播放策略拦下了。
+     *
+     * iOS Safari 对「没有用户手势的带声播放」管得很严，
+     * 拦下之后要等用户下一次交互才能重试。
+     */
+    private playBlocked = false;
     /** 换源次数上限 */
     private static readonly MAX_SOURCE_RECOVERY = 2;
 
@@ -205,12 +217,28 @@ class TrackPlayer {
             }
         });
 
-        navigator.mediaSession.setActionHandler("nexttrack", () => {
-            this.skipToNext();
-        });
-
-        navigator.mediaSession.setActionHandler("previoustrack", () => {
-            this.skipToPrev();
+        setupMediaSessionHandlers({
+            play: () => {
+                this.resume();
+            },
+            pause: () => {
+                this.pause();
+            },
+            nexttrack: () => {
+                this.skipToNext();
+            },
+            previoustrack: () => {
+                this.skipToPrev();
+            },
+            seekbackward: (offset) => {
+                this.seekTo(Math.max(0, this.progress.currentTime - offset));
+            },
+            seekforward: (offset) => {
+                this.seekTo(this.progress.currentTime + offset);
+            },
+            seekto: (seekTime) => {
+                this.seekTo(seekTime);
+            },
         });
     }
 
@@ -275,6 +303,10 @@ class TrackPlayer {
         // 本地文件没下全：改用在线音源
         audioController.onSourceIncomplete = () => {
             this.recoverFromBrokenSource();
+        };
+        // 播放被浏览器策略拦下（没有用户手势）：记下来，等用户下次交互时重试
+        audioController.onPlayBlocked = () => {
+            this.playBlocked = true;
         };
 
 
@@ -600,6 +632,20 @@ class TrackPlayer {
         if (this.playerState !== this.audioController.playerState) {
             this.setPlayerState(this.audioController.playerState);
         }
+    }
+
+    /**
+     * 上一次播放被浏览器策略拦下时，在用户下一次交互里重试。
+     *
+     * @returns 是否真的重试了（没被拦过就返回 false）
+     */
+    public retryBlockedPlay(): boolean {
+        if (!this.playBlocked) {
+            return false;
+        }
+        this.playBlocked = false;
+        this.resume();
+        return true;
     }
 
     public resume() {
@@ -1044,6 +1090,8 @@ class TrackPlayer {
     private setProgress(progress: CurrentTime) {
         progressStore.setValue(progress);
         setUserPreference("currentProgress", progress.currentTime);
+        // 锁屏 / 控制中心的进度条靠这个同步
+        updateMediaSessionPosition(progress.duration, progress.currentTime, this.speed);
         this.ee.emit(PlayerEvents.ProgressChanged, progress);
     }
 

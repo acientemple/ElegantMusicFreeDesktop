@@ -17,5 +17,7 @@ export default class ControllerBase {
     public onStalled?: () => void;
     // 本地音源不完整：实际时长明显短于标称时长
     public onSourceIncomplete?: (actualDuration: number, declaredDuration: number) => void;
+    // 播放被浏览器自动播放策略拦下（没有用户手势）
+    public onPlayBlocked?: () => void;
 
 }
