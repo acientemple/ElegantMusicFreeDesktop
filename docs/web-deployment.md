@@ -173,9 +173,14 @@ https://dashboard.render.com/blueprint/new?repo=https%3A%2F%2Fgithub.com%2Facien
 
 1. 桌面版「设置 → 常规 → 网页版服务端地址」填上
    `https://<服务名>.onrender.com`，点「推送到服务端」。
+   （桌面版启动时也会自动推一次，但**要等插件加载完**，冷启动可能要一两分钟。）
 2. iPhone 用 **Safari** 打开这个地址 → 底部「分享」→「添加到主屏幕」。
 3. 第一次打开时网页版会自动从服务端把歌单拉下来（拉不到就手动点侧边栏的
    「从服务器导入歌单」）。
+
+> ⚠️ **每次重新部署（推 master 触发 Auto-Deploy）后，都要重新推一次歌单** ——
+> Render 免费层的 `/data` 是临时文件系统，重启即清空。
+> 桌面版的 `webServer.url` 已经写进配置，启动时会自动推，不用手动点。
 
 ### 免费层的两个限制
 
@@ -319,5 +324,8 @@ MUSICFREE_PROXY_ALLOWLIST="music.126.net,music.qq.com,..." node out/web-server/i
 | 搜索不到歌 | 插件没装上 —— 看服务端日志「插件加载完成：N 个」，N 是 0 就是没插件 |
 | 播放 403 | 音源域名不在 `MUSICFREE_PROXY_ALLOWLIST` 里 |
 | 播放没声音 | iOS 上要看是不是被自动播放策略拦了 —— 点一下播放按钮再试 |
+| **代理一律返回 500** | 转发时 Host/SNI 用错。Host 必须是**目标域名**：用本站域名会让 Node 拿它比对上游证书 altnames，直接 `ERR_TLS_CERT_ALTNAME_INVALID`。见 `src/server/proxy.ts` 的 `buildForwardOptions` |
+| **需要 Referer 的音源放不出** | 插件给的 `referer` 被当成浏览器的 referer 一起过滤掉了。浏览器的头和插件的头要分层处理：浏览器那层过滤，插件那层原样保留 |
+| 歌单莫名消失 | Render 免费层 `/data` 是临时的，重新部署后会被清空 —— 重新推一次 |
 | iPhone 上没有「添加到主屏幕」 | 用的是 Chrome 不是 Safari |
 | 界面文案显示成 `web.mobile_tab.search` | Service Worker 缓存了旧语言包 —— 见 `src/web/public/sw.js` |

@@ -183,8 +183,31 @@ function fail(desc, detail = "") {
 })();
 
 /**
- * 找一个能用的插件 → 搜一首歌 → 取音源 → 走代理拉音频字节。
+ * 判断返回的是不是音频字节。
+ *
+ * 不能只看 content-type —— 不少音源 CDN 给的是
+ * `application/x-www-form-urlencoded` 之类的怪值，但内容确实是 MP3。
+ * 所以再按魔数兜一层。
  */
+function looksLikeAudio(buf, contentType) {
+    if (
+        contentType.includes("audio") ||
+        contentType.includes("mpeg") ||
+        contentType.includes("octet-stream")
+    ) {
+        return true;
+    }
+    if (buf.length < 4) return false;
+    const head = buf.subarray(0, 4);
+    // ID3 标签 / MP3 帧同步 / Ogg / FLAC / WAV
+    return (
+        head.toString("latin1").startsWith("ID3") ||
+        (head[0] === 0xff && (head[1] & 0xe0) === 0xe0) ||
+        head.toString("latin1") === "OggS" ||
+        head.toString("latin1") === "fLaC" ||
+        head.toString("latin1") === "RIFF"
+    );
+}
 async function checkRealMedia(base) {
     let plugins = [];
     try {
@@ -196,22 +219,22 @@ async function checkRealMedia(base) {
         return;
     }
 
-    // 挑一个支持搜索的插件
-    const target = plugins.find((p) =>
-        /QQ音乐|酷狗|网易/i.test(`${p.platform || ""}${p.name || ""}`),
+    // 挑一个支持搜索的插件（可能好几个，逐个试到有结果为止）
+    const candidates = plugins.filter((p) =>
+        /QQ音乐|酷狗|网易|kuwo|bilibili/i.test(`${p.platform || ""}${p.name || ""}`),
     );
-    if (!target) {
+    if (!candidates.length) {
         console.log("[public] WARN 真实音源走代理 → 没有可用的音源插件，跳过");
         return;
     }
 
-    const call = async (method, args) => {
+    const call = async (plugin, method, args) => {
         const res = await fetch(`${base}/api/plugin/call`, {
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({
-                hash: target.hash,
-                platform: target.platform,
+                hash: plugin.hash,
+                platform: plugin.platform,
                 method,
                 args,
             }),
@@ -219,42 +242,48 @@ async function checkRealMedia(base) {
         return (await res.json()).result;
     };
 
-    try {
-        const search = await call("search", ["晴天", "page", 1]);
-        const list = search?.data || search?.list || [];
-        const song = Array.isArray(list) ? list[0] : null;
-        if (!song) {
-            console.log(
-                "[public] WARN 真实音源走代理 → 插件搜索没结果，跳过（插件侧可能限流）",
-            );
-            return;
-        }
+    for (const target of candidates) {
+        try {
+            const search = await call(target, "search", ["晴天", "page", 1]);
+            const list = search?.data || search?.list || [];
+            const song = Array.isArray(list) ? list[0] : null;
+            if (!song) {
+                console.log(
+                    `[public] WARN 真实音源走代理 → ${target.platform} 搜索没结果，试下一个`,
+                );
+                continue;
+            }
 
-        const source = await call("getMediaSource", [song, "standard"]);
-        if (!source?.url) {
-            console.log("[public] WARN 真实音源走代理 → 没取到音源，跳过");
-            return;
-        }
+            const source = await call(target, "getMediaSource", [song, "standard"]);
+            if (!source?.url) {
+                console.log(
+                    `[public] WARN 真实音源走代理 → ${target.platform} 没取到音源，试下一个`,
+                );
+                continue;
+            }
 
-        const res = await fetch(
-            `${base}/api/proxy?url=${encodeURIComponent(source.url)}`,
-            { headers: { range: "bytes=0-65535" } },
-        );
-        const buf = Buffer.from(await res.arrayBuffer());
-        const ct = res.headers.get("content-type") || "";
-        const isAudio =
-            ct.includes("audio") ||
-            ct.includes("mpeg") ||
-            ct.includes("octet-stream");
-        if (isAudio && buf.length > 1024) {
-            pass("真实音源走代理", `${target.platform} → ${res.status} ${ct} ${buf.length}B`);
-        } else {
-            fail(
-                "真实音源走代理",
-                `${res.status} ${ct} ${buf.length}B → ${buf.toString("utf8").slice(0, 120)}`,
+            const res = await fetch(
+                `${base}/api/proxy?url=${encodeURIComponent(source.url)}`,
+                { headers: { range: "bytes=0-65535" } },
             );
+            const buf = Buffer.from(await res.arrayBuffer());
+            const ct = res.headers.get("content-type") || "";
+            if (looksLikeAudio(buf, ct) && buf.length > 1024) {
+                pass(
+                    "真实音源走代理",
+                    `${target.platform} → ${res.status} ${ct} ${buf.length}B ✓音频字节`,
+                );
+            } else {
+                fail(
+                    "真实音源走代理",
+                    `${res.status} ${ct} ${buf.length}B → ${buf.toString("utf8").slice(0, 120)}`,
+                );
+            }
+            return;
+        } catch (e) {
+            console.log(`[public] WARN 真实音源走代理 → ${target.platform} 出错：${e.message}`);
         }
-    } catch (e) {
-        fail("真实音源走代理", e.message);
     }
+
+    fail("真实音源走代理", "所有候选插件都没能取到音源");
 }
