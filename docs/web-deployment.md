@@ -179,6 +179,23 @@ npm run verify:web-deploy
 把服务端跑起来，逐个接口验一遍（health / 首页 / manifest / sw.js / 图标 /
 语言包 / 主题 / 插件 / 内置插件播种 / 内置主题播种）。
 
+### 用**生产依赖**再验一遍（推荐）
+
+```bash
+npm run verify:web-deploy -- --prod-deps
+```
+
+镜像的运行阶段只装生产依赖（`npm ci --omit=dev`），而仓库里的 `node_modules`
+是全的（含 devDependencies）。不切到生产依赖验，就可能把
+「某个包其实是 devDependency」这类问题留到线上才炸。
+
+`--prod-deps` 会按 `package-lock.json` 把非 dev 的包搬进模拟目录
+（等价于 `npm ci --omit=dev`，但不需要联网），然后多验两条：
+
+- **运行期外部依赖可解析**：服务端 bundle 里每个外部 require 都得在生产安装里找得到；
+- **不依赖需编译的原生模块**：镜像里 `--ignore-scripts` 不编译
+  better-sqlite3 / sharp，服务端一旦 require 它们就会在启动时炸。
+
 > 真正上线还是建议在有 Docker 的机器上 `docker build` 跑一遍 ——
 > 这个脚本验的是**目录布局与环境变量**，验不了镜像本身。
 
