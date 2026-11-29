@@ -1,0 +1,47 @@
+# Fly.io 配置：https://fly.io/docs/reference/configuration/
+#
+# 用法：
+#   1. fly launch --no-deploy          （用本文件）
+#   2. fly volumes create musicfree_data
+#   3. fly secrets set MUSICFREE_PROXY_ALLOWLIST="music.126.net,..."
+#   4. fly deploy
+#
+# 想要歌单库跨重启保留就得挂卷（卷按量计费，不在免费额度内）；
+# 不挂卷的话把下面 [mounts] 整段删掉，服务端每次重启都会重新从插件目录开始。
+app = "musicfree-web"
+primary_region = "hkg"
+
+[build]
+    dockerfile = "Dockerfile"
+
+[env]
+    HOST = "0.0.0.0"
+    PORT = "8080"
+    MUSICFREE_WEB_ROOT = "/app/web-dist"
+    MUSICFREE_RES_PATH = "/app/res"
+    MUSICFREE_DATA_DIR = "/data"
+    MUSICFREE_BUILTIN_PLUGINS = "/app/plugins"
+
+# 音源代理的域名白名单（**必填**，用 fly secrets set 传，不要写进文件）
+# MUSICFREE_PROXY_ALLOWLIST = "music.126.net,music.qq.com,..."
+
+[mounts]
+    source = "musicfree_data"
+    destination = "/data"
+
+[[vm]]
+    size = "shared-cpu-1x"
+    memory = "256mb"
+
+[http_service]
+    internal_port = 8080
+    force_https = true
+    # 没人访问就停机器（省钱），下次访问冷启动
+    auto_stop_machines = "stop"
+    auto_start_machines = true
+    min_machines_running = 0
+
+    [http_service.concurrency]
+        type = "requests"
+        soft_limit = 200
+        hard_limit = 250

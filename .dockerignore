@@ -1,0 +1,16 @@
+# 构建上下文里不需要的东西（尤其是 release/，有几百兆）
+node_modules
+out
+web-dist
+release
+.git
+.github
+.claude
+.superpowers
+.idea
+.vscode
+*.log
+npm-debug.log*
+MusicFree-*.json
+docs
+*.mftheme
