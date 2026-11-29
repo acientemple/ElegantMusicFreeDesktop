@@ -1,4 +1,4 @@
-import type { Configuration } from "webpack";
+import type { Configuration, Compiler } from "webpack";
 import path from "path";
 
 import HtmlWebpackPlugin from "html-webpack-plugin";
@@ -6,6 +6,52 @@ import type IForkTsCheckerWebpackPlugin from "fork-ts-checker-webpack-plugin";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const ForkTsCheckerWebpackPlugin: typeof IForkTsCheckerWebpackPlugin = require("fork-ts-checker-webpack-plugin");
+
+/**
+ * 把桌面专属模块换成网页版的替身。
+ *
+ * 为什么不直接用 `resolve.alias` 的精确匹配：
+ * 别名是**前缀**匹配，`@renderer` 会把 `@renderer/core/local-music`
+ * 抢先解析成桌面版的目录；精确别名（`$` / `onlyModule`）和它**并行竞争**，
+ * 谁先解析完成谁赢，结果不稳定 —— 表现就是「精确别名安静地失效，
+ * 最后落回默认实现」。
+ *
+ * 这个插件在模块解析**之前**直接把请求换成目标文件，
+ * 后续的 loader 匹配与依赖解析基准目录都按新路径走，行为是确定的。
+ */
+class WebModuleReplacementPlugin {
+    constructor(
+        private readonly rules: {
+            /** 请求路径的结尾（统一用 / 分隔） */
+            from: string;
+            /** 替换成���个文件 */
+            to: string;
+        }[],
+    ) {}
+
+    apply(compiler: Compiler) {
+        compiler.hooks.normalModuleFactory.tap(
+            "WebModuleReplacementPlugin",
+            (normalModuleFactory) => {
+                normalModuleFactory.hooks.beforeResolve.tap(
+                    "WebModuleReplacementPlugin",
+                    (result) => {
+                        if (!result.request) {
+                            return;
+                        }
+                        const normalized = result.request.replace(/\\/g, "/");
+                        for (const rule of this.rules) {
+                            if (normalized.endsWith(rule.from)) {
+                                result.request = rule.to;
+                                return;
+                            }
+                        }
+                    },
+                );
+            },
+        );
+    }
+}
 
 /**
  * Web 版前端构建。
@@ -77,41 +123,25 @@ export const webConfig: Configuration = {
     },
     resolve: {
         extensions: [".js", ".ts", ".jsx", ".tsx", ".css", ".scss"],
-        alias: {
-            /**
-             * 顺序有讲究：`resolve.alias` 是**按键的先后顺序**做匹配的，
-             * 一旦 `@renderer` 这个前缀先命中，后面的精确别名就永远不会生效。
-             * 所以带 `$` 的精确匹配必须排在前面。
-             */
-            // 歌单仓储：桌面版是本地 Dexie，Web 版走服务端
-            "@renderer/core/music-sheet/backend$": path.join(
-                __dirname,
-                "../src/renderer/core/music-sheet/backend/http.ts",
-            ),
-            // 歌曲附属数据（覆盖信息 / MV / 时长 / 歌曲详情）
-            "@renderer/core/db/song-store$": path.join(
-                __dirname,
-                "../src/renderer/core/db/song-store-http.ts",
-            ),
-            // 浏览器里没有 electron-log，改用 Web 版替身
-            "electron-log/renderer": path.join(
-                __dirname,
-                "../src/web/stubs/electron-log-renderer.ts",
-            ),
-            // 本地音乐要扫磁盘 + chokidar 监听，浏览器里没有
-            "@renderer/core/local-music$": path.join(
-                __dirname,
-                "../src/web/stubs/local-music.ts",
-            ),
-            // 可视化的效果引擎与 8 个效果，桌面版给独立窗口用，网页版给页内浮层用
-            "@renderer-visualization": path.join(
-                __dirname,
-                "../src/renderer-visualization",
-            ),
-            "@": path.join(__dirname, "../src"),
-            "@renderer": path.join(__dirname, "../src/renderer"),
-            "@shared": path.join(__dirname, "../src/shared"),
-        },
+        /**
+         * 只有**前缀**别名放在这里。
+         *
+         * 需要把某个模块整体换掉的（桌面专属模块、平台替身），
+         * 一律用下面的 `NormalModuleReplacementPlugin` ——
+         * `resolve.alias` 的精确匹配（`$` / `onlyModule`）在这个工程里
+         * 不可靠：前缀别名 `@renderer` 命中得掉，但排在它前面的精确别名
+         * 反而解析不到，最后会安静地落回默认实现。
+         * ReplacementPlugin 直接替换模块资源，不走别名匹配，行为是确定的。
+         */
+        alias: [
+            { name: "@", alias: path.join(__dirname, "../src") },
+            { name: "@renderer", alias: path.join(__dirname, "../src/renderer") },
+            { name: "@shared", alias: path.join(__dirname, "../src/shared") },
+            {
+                name: "@renderer-visualization",
+                alias: path.join(__dirname, "../src/renderer-visualization"),
+            },
+        ],
         // 浏览器里用不到 Node 内置模块，明确报错比静默打包进去好
         fallback: {
             fs: false,
@@ -134,6 +164,42 @@ export const webConfig: Configuration = {
         new ForkTsCheckerWebpackPlugin({
             logger: "webpack-infrastructure",
         }),
+        /**
+         * 把桌面专属模块换成网页版的替身。
+         *
+         * 见文件开头的 `WebModuleReplacementPlugin` 说明：
+         * 匹配的是解析后的资源路径，替换发生在 loader 匹配之前。
+         */
+        new WebModuleReplacementPlugin([
+            // 浏览器里没有 electron-log
+            {
+                from: "electron-log/renderer",
+                to: path.join(
+                    __dirname,
+                    "../src/web/stubs/electron-log-renderer.ts",
+                ),
+            },
+            // 本地音乐要扫磁盘 + 监听文件系统，浏览器里没有
+            {
+                from: "@/renderer/core/local-music/store",
+                to: path.join(
+                    __dirname,
+                    "../src/web/stubs/local-music/store.ts",
+                ),
+            },
+            {
+                from: "@/renderer/core/local-music",
+                to: path.join(
+                    __dirname,
+                    "../src/web/stubs/local-music/index.ts",
+                ),
+            },
+            // 「从服务端导入歌单」：桌面版是空实现，网页版走真实现
+            {
+                from: "@/renderer/core/music-sheet/server-import",
+                to: path.join(__dirname, "../src/web/server-import.ts"),
+            },
+        ]),
     ],
     optimization: {
         minimize: true,

@@ -1,11 +1,11 @@
 /**
- * 歌单仓储的默认实现（桌面版：本地 Dexie）。
+ * 歌单仓储的默认实现（本地 Dexie）。
  *
- * Web 版构建时这个路径会被 alias 到 `backend/http.ts`（服务端存储），
- * 见 config/webpack.web.config.ts。
+ * 桌面版与网页版都用这一份：歌单存在浏览器/客户端的 IndexedDB 里，
+ * 这样服务端可以做成完全无状态的，部署到免费 PaaS 不用挂持久卷。
  *
- * 需要明确用本地 Dexie 实现的地方（比如桌面版往服务端推数据），
- * 直接 import `./dexie`，别走这个入口。
+ * 需要明确用服务端存储的地方（比如网页版从服务端拉歌单），
+ * 直接 import `./http`。
  */
 
 export * from "./dexie";

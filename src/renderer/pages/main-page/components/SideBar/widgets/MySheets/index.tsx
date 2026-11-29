@@ -21,6 +21,10 @@ import {
     InvalidSheetBackupError,
     parseSheetBackupJson,
 } from "@/renderer/core/music-sheet/common/sheet-backup";
+import {
+    hasServerLibrary,
+    importLibraryFromServer,
+} from "@/renderer/core/music-sheet/server-import";
 
 
 export default function MySheets() {
@@ -212,6 +216,35 @@ export default function MySheets() {
         }
     }
 
+    /**
+     * 从服务端把歌单导入到本地。
+     *
+     * 网页版的歌单存在浏览器的 IndexedDB 里，换设备（比如从电脑换到 iPhone）
+     * 时本地是空的，服务端那份还在 —— 这个入口把它拉回来。
+     * 一律追加，不覆盖本地已有的歌单。
+     */
+    async function onImportFromServer() {
+        try {
+            const result = await importLibraryFromServer();
+            if (!result.sheets) {
+                toast.info(t("side_bar.import_from_server_empty"));
+                return;
+            }
+            toast.success(
+                t("side_bar.import_from_server_success", {
+                    sheets: result.sheets,
+                    music: result.music,
+                }),
+            );
+        } catch (e) {
+            toast.error(
+                t("side_bar.import_from_server_fail", {
+                    reason: e?.message ?? "",
+                }),
+            );
+        }
+    }
+
     return (
         <div className="side-bar-container--my-sheets">
             <div className="divider"></div>
@@ -260,6 +293,19 @@ export default function MySheets() {
                 >
                     <SvgAsset iconName="array-download-tray"></SvgAsset>
                 </div>
+                {hasServerLibrary() ? (
+                    <div
+                        role="button"
+                        className="option-btn"
+                        title={t("side_bar.import_from_server")}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            void onImportFromServer();
+                        }}
+                    >
+                        <SvgAsset iconName="cloud-arrow-down"></SvgAsset>
+                    </div>
+                ) : null}
                 <div
                     role="button"
                     className="option-btn"

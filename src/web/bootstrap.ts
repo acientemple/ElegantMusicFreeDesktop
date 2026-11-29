@@ -5,7 +5,8 @@
  *
  * - 没有本地音乐（要扫磁盘）、没有下载器（要写磁盘）
  * - 没有拖放导入本地文件
- * - 歌单数据在服务端（阶段 2 之后），由 `migrateLocalLibrary` 负责首次迁移
+ * - 歌单存在浏览器的 IndexedDB 里（复用桌面版的 Dexie 实现），
+ *   第一次启动会从服务端拉一次（换设备时本地是空的）
  *
  * 其余（播放器、插件、歌词、快捷键、命令表）与桌面版共用同一份实现。
  */
@@ -29,7 +30,10 @@ import trackPlayer from "@renderer/core/track-player";
 import { startVisualizationService } from "@renderer/core/visualization";
 import { initVisualizationOverlay } from "@renderer/core/visualization/overlay-store";
 
-import { migrateLocalLibrary } from "./migrate";
+import {
+    fetchServerLibraryStatus,
+    importLibraryFromServer,
+} from "./import-from-server";
 
 setAutoFreeze(false);
 
@@ -39,9 +43,6 @@ export default async function () {
         PluginManager.setup(),
     ]);
 
-    // 把浏览器里旧的 Dexie 歌单搬到服务端（必须在读歌单之前）
-    await migrateLocalLibrary();
-
     await Promise.all([
         MusicSheet.frontend.setupMusicSheets(),
         trackPlayer.setup(),
@@ -49,6 +50,10 @@ export default async function () {
         setupMusicMv(),
         setupMusicDuration(),
     ]);
+
+    // 歌单存在浏览器的 IndexedDB 里。换设备（比如从电脑换到 iPhone）时本地是空的，
+    // 第一次启动从服务端拉一次，之后靠标记不再重复。
+    await autoImportLibraryFromServer();
 
     await setupI18n();
     ThemePack.setupThemePacks();
@@ -73,6 +78,42 @@ export default async function () {
             localStorage.setItem("pluginLastupdatedTime", `${now}`);
             PluginManager.updateAllPlugins();
         }
+    }
+}
+
+/** 自动从服务端导入歌单的标记（导入过一次就不重复了） */
+const SERVER_IMPORT_FLAG = "musicfree-web.imported-from-server";
+
+/**
+ * 第一次启动时从服务端把歌单拉进本地。
+ *
+ * 歌单最终存在浏览器的 IndexedDB 里（这样服务端可以做成无状态的，
+ * 部署到免费 PaaS 不用挂盘）。但换设备时本地是空的，
+ * 服务端那份（从桌面版同步过去的）还在，得把它拉回来。
+ *
+ * 只做一次，之后靠 localStorage 标记不再重复 ——
+ * 用户想再导入可以用侧边栏里的「从服务器导入歌单」。
+ */
+async function autoImportLibraryFromServer() {
+    try {
+        if (localStorage.getItem(SERVER_IMPORT_FLAG)) {
+            return;
+        }
+        // 先探一下服务端有没有东西，别白拉一次
+        const status = await fetchServerLibraryStatus();
+        if (!status?.initialized || !status.sheetCount) {
+            localStorage.setItem(SERVER_IMPORT_FLAG, "1");
+            return;
+        }
+        const result = await importLibraryFromServer();
+        // 导入完要刷新歌单列表的内存缓存
+        await MusicSheet.frontend.setupMusicSheets();
+        localStorage.setItem(SERVER_IMPORT_FLAG, "1");
+        console.log(
+            `[web] 已从服务端导入歌单：${result.sheets} 个歌单 / ${result.music} 首歌`,
+        );
+    } catch (e) {
+        console.error("[web] 从服务端导入歌单失败", e);
     }
 }
 

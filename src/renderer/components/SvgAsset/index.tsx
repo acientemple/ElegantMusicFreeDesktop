@@ -16,6 +16,7 @@ export type SvgAssetIconNames =
     | "chevron-left"
     | "chevron-right"
     | "clock"
+    | "cloud-arrow-down"
     | "code-bracket-square"
     | "cog-8-tooth"
     | "dashboard-speed"
