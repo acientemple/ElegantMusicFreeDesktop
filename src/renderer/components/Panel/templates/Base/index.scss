@@ -5,7 +5,8 @@
   // 与 src/common/constant.ts 的 zIndexLevels.panel 保持一致
   // 播放队列面板会在运行时用内联样式提到 zIndexLevels.playListPanel
   z-index: 10000;
-  top: var(--appHeaderHeight);
+  // iOS 安全区：顶栏在刘海屏上会整体高出一个安全区，面板要跟着往下挪
+  top: calc(var(--appHeaderHeight) + env(safe-area-inset-top));
   left: 0;
   right: 0;
   bottom: var(--appMusicBarHeight);

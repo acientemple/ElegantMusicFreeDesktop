@@ -13,9 +13,21 @@
    * 位置与尺寸以这里为准（`MusicDetail/index.scss` 里那份重复的规则已删）。
    */
   & .hide-music-detail {
-    position: fixed;
+    /**
+     * 用 `absolute` 而不是 `fixed`。
+     *
+     * `fixed` 的包含块是视口，但这个按钮在 DOM 上属于详情页浮层，
+     * 一旦浮层自己带 transform（挂载动画 `slideInUp` 就有），
+     * 包含块会变成浮层，位置和层级在不同浏览器上表现不一致——
+     * iPhone 上就出现过「关闭按钮被顶栏搜索框压住」的情况。
+     *
+     * 改成 `absolute` 之后，它的包含块稳定地是详情页浮层本身，
+     * 层级也跟着浮层（z-index 3000，高于顶栏的 2000）。
+     */
+    position: absolute;
     left: 24px;
-    top: 16px;
+    top: calc(16px + env(safe-area-inset-top));
+    z-index: 3100;
     $size: 36px;
     width: $size;
     height: $size;

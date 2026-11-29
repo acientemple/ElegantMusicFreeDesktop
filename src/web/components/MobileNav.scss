@@ -12,7 +12,8 @@
 /* 顶栏左侧的菜单按钮 */
 .mobile-menu-button {
     position: fixed;
-    top: 0;
+    /* iOS 安全区：加到主屏后页面铺到状态栏底下，菜单按钮要跟着顶栏一起挪 */
+    top: env(safe-area-inset-top);
     left: 0;
     z-index: 2001;
     width: 44px;

@@ -69,6 +69,22 @@ function MusicDetail() {
         };
     }, []);
 
+    /**
+     * 给 body 挂一个「详情页打开中」的标记。
+     *
+     * 详情页是整屏浮层，窄屏（网页版）里顶栏的搜索框会跟它抢位置——
+     * iPhone 上搜索框正好压住「关闭歌曲详情页」按钮。
+     * 网页版的窄屏样式看到这个标记就把顶栏藏掉：
+     * 顶栏本来就被浮层完全盖住，藏掉只是把「盖住」换成「不存在」，
+     * 视觉上没差别，但再也不会有层级打架。
+     */
+    useEffect(() => {
+        document.body.classList.toggle("music-detail-open", musicDetailShown);
+        return () => {
+            document.body.classList.remove("music-detail-open");
+        };
+    }, [musicDetailShown]);
+
 
     return (
         <AnimatedDiv

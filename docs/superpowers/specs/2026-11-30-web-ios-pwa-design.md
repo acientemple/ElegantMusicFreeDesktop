@@ -140,6 +140,99 @@ iOS 对 PWA 的后台播放限制比原生 App 严格得多。可行的做法是
 | 7 | iOS 专项：MediaSession 锁屏控制、音频解锁、可视化策略 B 放宽到同源 | 中 |
 | 8 | 移动端布局：底部 Tab 栏 + 抽屉侧栏 + 竖屏适配 | 中 |
 | 9 | 部署：Dockerfile、render.yaml、fly.toml、代理白名单、部署文档 | 小 |
+| 10 | iPhone 专项：安全区适配 + 详情页层级（见下节） | 小 |
+
+## 批次 10：iPhone 上的两处界面问题
+
+用户反馈（iPhone 主屏启动的 PWA）：
+
+1. 「歌曲详情页和关闭歌曲详情页按钮还是被搜索按钮遮住了」
+2. 「播放模式按钮不见了，比如随机，单曲播放，循环播放等等」
+
+### 问题 2 的结论：已经修好，用户看到的是旧包
+
+「播放模式按钮不见了」在 `0f5d99cb`（2026-11-29 20:51）就修了——
+窄屏样式原先把 `.music-extra` 里除音量、播放列表之外的按钮全藏了，
+连播放模式（循环 / 单曲 / 随机）一起没了。
+
+用户的反馈时间是 20:00，**早于这个提交 51 分钟**，所以他看到的是修复前的版本。
+线上 bundle 里已经能看到修好的规则：
+
+```
+.music-extra .extra-btn:not([data-role=volume]):not([data-role=playlist]):not([data-role=repeat]){display:none}
+```
+
+Service Worker 对静态资源是「缓存优先 + contenthash 文件名」，内容变了文件名就变，
+所以重新打开 PWA 就会拿到新包。**用户需要把 App 从多任务里彻底划掉再从主屏点开**
+（只切后台再切回来，iOS 会恢复旧页面快照）。
+
+### 问题 1 的根因：没有适配 iOS 安全区
+
+网页版的 PWA 配置是「全屏运行」：
+
+```html
+<meta name="viewport" content="..., viewport-fit=cover, ..." />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+```
+
+- `viewport-fit=cover`：页面铺到刘海屏的圆角 / 状态栏区域
+- `black-translucent`：状态栏**半透明浮在页面之上**，页面自己不再给状态栏留位置
+
+于是页面最上面 47px（刘海机型）被系统的状态栏（时间 / 电量 / 刘海）压住。
+而应用自己的顶部 UI 正好全在这个区域里：
+
+| 元素 | 修复前的位置 | 落在哪 |
+| --- | --- | --- |
+| 顶栏搜索框 | `y ≈ 11 ~ 43` | 状态栏里 |
+| 详情页关闭按钮 | `top: 16px`，36px 高 | 状态栏里 |
+
+修复前全仓库只有 `src/web/components/MobileNav.scss` 的抽屉用了一次
+`env(safe-area-inset-top)`，顶栏 / 详情页 / 面板都没管。
+
+### 修法
+
+1. **安全区下沉**（桌面端 `env()` 恒为 0，不受影响）：
+   - 顶栏：`height: calc(var(--appHeaderHeight) + env(safe-area-inset-top))` +
+     `padding-top: env(safe-area-inset-top)`
+   - 详情页浮层：`padding-top: env(safe-area-inset-top)`
+   - 侧滑面板：`top: calc(var(--appHeaderHeight) + env(safe-area-inset-top))`
+   - 移动端菜单按钮：`top: env(safe-area-inset-top)`
+2. **详情页的关闭按钮从 `fixed` 改成 `absolute`**：
+   `fixed` 的包含块是视口，但这个按钮在 DOM 上属于详情页浮层，
+   浮层自己带 transform（挂载动画 `slideInUp`）时包含块会变成浮层，
+   位置与层级在不同浏览器上表现不一致。改成 `absolute` 之后，
+   它的包含块稳定地是详情页浮层本身（`z-index: 3000`，高于顶栏的 2000）。
+3. **详情页打开时把顶栏藏掉**（窄屏）：
+   详情页是整屏浮层，顶栏（2000）本来就被它完全盖住（浮层背景不透明），
+   留着只是让两层抢位置。`MusicDetail` 组件给 `body` 挂 `music-detail-open` 标记，
+   窄屏样式据此 `display: none` 掉顶栏与菜单按钮——
+   视觉上没差别，但层级问题从根上没了。
+
+### 怎么验的（本机没有 iPhone）
+
+用内置浏览器 + 同源 `iframe` 模拟 iPhone 视口：
+
+- iframe 尺寸 375×667 → 媒体查询命中 `(max-width: 767px)`
+- 注入一段覆盖样式，把 `env(safe-area-inset-top)` 换成 47px、`-bottom` 换成 34px
+  （`env()` 不能被覆盖，只能在测试里等效替换）
+
+实测结果（本地构建 + 本地服务端）：
+
+| 量 | 值 |
+| --- | --- |
+| 顶栏 | `y = 0 ~ 101`（54px 内容 + 47px 安全区），搜索框 `y = 59 ~ 89` |
+| 菜单按钮 | `y = 47 ~ 101`，与顶栏内容区对齐 |
+| 播放条 | `y = 521 ~ 577` |
+| 底部 Tab 栏 | `y = 577 ~ 667`（56px + 34px 安全区） |
+| 播放模式按钮 | `x = 317 ~ 339`，**可见** |
+| 详情页打开时顶栏 | `display: none` |
+| 关闭按钮 | `position: absolute`、`z-index: 3100`、`y = 63 ~ 99`（状态栏之下） |
+| 关闭按钮命中测试 | `elementFromPoint` 命中按钮内的 svg ✓ |
+
+**仍然需要 iPhone 真机确认**：刘海机型的安全区数值、WebKit 与 Chromium 的
+层叠实现差异，只能在真机上复核。
+
 
 ## 部署方案
 
@@ -180,3 +273,7 @@ iPhone 实机验证（这是本设计的验收标准）：
 4. 锁屏 / 控制中心能看到曲目信息并控制播放
 5. 切到别的 App 后音乐继续播
 6. 桌面歌词/可视化等桌面专属功能在 iOS 上按预期降级
+7. **每次改前端之后**：把 App 从 iOS 多任务里彻底划掉，再从主屏点开。
+   只切后台再切回来，iOS 会恢复旧页面快照，看起来像「改了没生效」。
+8. 顶栏搜索框、详情页关闭按钮都不在状态栏（时间 / 电量）底下；
+   打开歌曲详情页时顶栏消失，关闭按钮可点

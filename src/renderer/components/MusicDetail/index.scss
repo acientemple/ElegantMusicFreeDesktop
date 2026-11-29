@@ -7,6 +7,15 @@
   z-index: 3000;
   box-sizing: border-box;
   padding-bottom: var(--appMusicBarHeight);
+
+  /**
+   * iOS 安全区。
+   *
+   * 详情页是整屏浮层，顶部也在刘海屏的状态栏底下，
+   * 不往下挪的话，标题、专辑封面、歌词都会钻到状态栏里。
+   * 桌面端 `env()` 恒为 0，不受影响。
+   */
+  padding-top: env(safe-area-inset-top);
   display: flex;
   flex-direction: column;
   -webkit-app-region: no-drag;

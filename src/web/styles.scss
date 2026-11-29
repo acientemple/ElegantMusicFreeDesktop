@@ -133,6 +133,27 @@ html .music-bar-container .music-info-container .open-detail {
         }
     }
 
+    /* 详情页打开时把顶栏整个藏掉。
+     *
+     * 详情页是整屏浮层（z-index 3000），顶栏（2000）本来就被它完全盖住，
+     * 留着只是让两个层在那儿抢位置——iPhone 上搜索框正好压住
+     * 「关闭歌曲详情页」按钮，用户既看不到也点不到。
+     *
+     * 藏掉之后视觉上没差别（浮层不透明），但层级问题从根上没了。 */
+    html body.music-detail-open .header-container,
+    html body.music-detail-open .mobile-menu-button {
+        display: none;
+    }
+
+    /* 详情页底部：既要避开播放条，也要避开底部 Tab 栏
+       （Tab 栏还带着 iPhone 的 home indicator 安全区）。 */
+    html .music-detail--container {
+        padding-bottom: calc(
+            var(--appMusicBarHeight) + var(--appMobileTabBarHeight) +
+                env(safe-area-inset-bottom)
+        );
+    }
+
     /* 页面左右留白收窄 */
     html .page-container {
         padding-left: 0.75rem;

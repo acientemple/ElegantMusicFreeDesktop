@@ -1,6 +1,19 @@
 .header-container {
   width: 100vw;
-  height: var(--appHeaderHeight, 54px);
+
+  /**
+   * iOS 安全区。
+   *
+   * 网页版「添加到主屏幕」后是**全屏运行**（viewport-fit=cover +
+   * black-translucent），页面会一直铺到刘海屏的状态栏底下，
+   * 顶栏里的搜索框正好落在状态栏（时间 / 电量 / 刘海）里，
+   * 轻则被系统 UI 压住，重则根本点不到。
+   *
+   * 所以整条顶栏往下挪一个安全区的高度。
+   * 桌面端 `env()` 恒为 0，这段对它没有任何影响。
+   */
+  height: calc(var(--appHeaderHeight, 54px) + env(safe-area-inset-top));
+  padding-top: env(safe-area-inset-top);
   background-color: var(--primaryColor);
   display: flex;
   box-sizing: border-box;
