@@ -24,6 +24,7 @@ import { getInternalData, getMediaPrimaryKey, isSameMedia } from "@/common/media
 import { CSSProperties, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { showModal } from "../Modal";
 import useVirtualList from "@/hooks/useVirtualList";
+import { useLongPress } from "@/hooks/useLongPress";
 import hotkeys from "hotkeys-js";
 import Downloader from "@/renderer/core/downloader";
 import { toast } from "react-toastify";
@@ -477,6 +478,80 @@ function _MusicList(props: IMusicListProps) {
     const [activeItems, setActiveItems] = useState<Set<number>>(new Set());
     const lastActiveIndexRef = useRef(0);
 
+    /**
+     * 弹出这一行（或当前多选）的右键菜单。
+     *
+     * 右键与长按走同一条路，所以菜单内容完全一致。
+     *
+     * @param rowIndex 这一行在虚拟列表里的下标（多选用的就是这个）
+     * @param tableIndex 这一行在原始列表里的下标
+     */
+    const showRowContextMenu = useCallback(
+        (
+            e: { clientX: number; clientY: number },
+            rowIndex: number,
+            tableIndex: number,
+        ) => {
+            const sheetType =
+                musicSheet?.platform === localPluginName
+                    ? musicSheet.id
+                    : undefined;
+            if (activeItems.size > 1) {
+                const selectedItems: IMusic.IMusicItem[] = [];
+                const rows = table.getRowModel().rows;
+                activeItems.forEach((index) => {
+                    const row = rows[index];
+                    if (!row) {
+                        return;
+                    }
+                    selectedItems.push(
+                        musicListRef.current[row.index] ?? row.original,
+                    );
+                });
+                showMusicContextMenu(
+                    selectedItems,
+                    e.clientX,
+                    e.clientY,
+                    sheetType,
+                );
+            } else {
+                lastActiveIndexRef.current = rowIndex;
+                setActiveItems(new Set([rowIndex]));
+                const item = musicListRef.current[tableIndex];
+                if (!item) {
+                    return;
+                }
+                showMusicContextMenu(
+                    item,
+                    e.clientX,
+                    e.clientY,
+                    sheetType,
+                );
+            }
+        },
+        [activeItems, musicSheet, table],
+    );
+
+    /**
+     * 长按 = 触屏上的「右键」。
+     *
+     * 手机浏览器没有右键菜单，iOS 长按弹的是系统的拷贝/分享菜单，
+     * 所以这里自己实现一套：按住不动 0.5 秒就弹出应用自己的菜单。
+     */
+    const longPress = useLongPress((e) => {
+        const target = e.target as HTMLElement;
+        const tr = target.closest?.("tr[data-table-index]") as HTMLElement | null;
+        if (!tr) {
+            return;
+        }
+        const tableIndex = Number(tr.dataset.tableIndex);
+        const rowIndex = Number(tr.dataset.rowIndex);
+        if (!Number.isFinite(tableIndex) || !Number.isFinite(rowIndex)) {
+            return;
+        }
+        showRowContextMenu(e, rowIndex, tableIndex);
+    });
+
     useEffect(() => {
         setActiveItems(new Set());
         lastActiveIndexRef.current = 0;
@@ -628,6 +703,8 @@ function _MusicList(props: IMusicListProps) {
                                 data-active={
                                     activeItems.has(virtualItem.rowIndex)
                                 }
+                                data-table-index={row.index}
+                                data-row-index={virtualItem.rowIndex}
                                 data-playing={
                                     isSameMedia(
                                         row.original,
@@ -637,41 +714,28 @@ function _MusicList(props: IMusicListProps) {
                                         : undefined
                                 }
                                 onContextMenu={(e) => {
-                                    if (
-                                        activeItems.size > 1
-                                    ) {
-                                        const selectedItems: IMusic.IMusicItem[] = [];
-                                        const rows = table.getRowModel().rows;
-                                        activeItems.forEach(item => {
-                                            selectedItems.push(
-                                                musicList[rows[item].index] ??
-                                                    rows[item].original,
-                                            );
-                                        });
-
-                                        showMusicContextMenu(
-                                            selectedItems,
-                                            e.clientX,
-                                            e.clientY,
-                                            musicSheet?.platform === localPluginName
-                                                ? musicSheet.id
-                                                : undefined,
-                                        );
-                                    } else {
-                                        lastActiveIndexRef.current = virtualItem.rowIndex;
-                                        setActiveItems(new Set([virtualItem.rowIndex]));
-                                        showMusicContextMenu(
-                                            musicList[row.index] ?? row.original,
-                                            e.clientX,
-                                            e.clientY,
-                                            musicSheet?.platform === localPluginName
-                                                ? musicSheet.id
-                                                : undefined,
-                                        );
+                                    // 网页版要拦掉浏览器自带的右键菜单，
+                                    // 不然两套菜单会同时冒出来
+                                    if (isWeb()) {
+                                        e.preventDefault();
                                     }
+                                    showRowContextMenu(
+                                        e,
+                                        virtualItem.rowIndex,
+                                        row.index,
+                                    );
                                 }}
+                                onPointerDown={longPress.onPointerDown}
+                                onPointerMove={longPress.onPointerMove}
+                                onPointerUp={longPress.onPointerUp}
+                                onPointerCancel={longPress.onPointerCancel}
                                 onClick={() => {
-                                // 如果点击的时候按下shift
+                                    // 长按刚弹过菜单，这一下 click 不算选中
+                                    if (longPress.firedRef.current) {
+                                        longPress.firedRef.current = false;
+                                        return;
+                                    }
+                                    // 如果点击的时候按下shift
                                     if (hotkeys.shift) {
                                         let start = lastActiveIndexRef.current;
                                         let end = virtualItem.rowIndex;

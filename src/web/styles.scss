@@ -177,4 +177,18 @@ body {
     html .components--panel-base {
         bottom: calc(var(--appMusicBarHeight) + var(--appMobileTabBarHeight));
     }
+
+    /**
+     * 长按手势。
+     *
+     * iOS Safari 长按文本弹的是系统菜单（拷贝/查找/分享），
+     * 应用自己的右键菜单就弹不出来了。
+     * 关掉系统的长按菜单，长按才能交给应用处理。
+     */
+    html .music-list-container tbody tr,
+    html .side-bar--list-item-container,
+    html .playlist--music-item-container {
+        -webkit-touch-callout: none;
+        user-select: none;
+    }
 }

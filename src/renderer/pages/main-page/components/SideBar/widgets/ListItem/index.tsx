@@ -1,5 +1,7 @@
 import { forwardRef } from "react";
 import SvgAsset, { SvgAssetIconNames } from "@/renderer/components/SvgAsset";
+import { useLongPress } from "@/hooks/useLongPress";
+import { isWeb } from "@/renderer/utils/is-web";
 import "./index.scss";
 
 interface IProps {
@@ -27,12 +29,40 @@ const ListItem = forwardRef<HTMLDivElement, IProps>(function ListItem(
         title,
         onContextMenu,
     } = props ?? {};
+
+    /**
+     * 触屏上没有右键，长按出菜单。
+     *
+     * 侧边栏这一项的右键菜单是「重命名 / 删除」之类的歌单操作，
+     * 手机上用长按也能用。
+     */
+    const longPress = useLongPress((e) => {
+        onContextMenu?.(e);
+    });
+
     return (
         <div
             ref={ref}
-            onClick={onClick}
+            onClick={() => {
+                // 长按刚弹过菜单，这一下 click 不算点击
+                if (longPress.firedRef.current) {
+                    longPress.firedRef.current = false;
+                    return;
+                }
+                onClick?.();
+            }}
             onDoubleClick={onDoubleClick}
-            onContextMenu={onContextMenu}
+            onContextMenu={(e) => {
+                // 网页版要拦掉浏览器自带的右键菜单
+                if (isWeb()) {
+                    e.preventDefault();
+                }
+                onContextMenu?.(e);
+            }}
+            onPointerDown={longPress.onPointerDown}
+            onPointerMove={longPress.onPointerMove}
+            onPointerUp={longPress.onPointerUp}
+            onPointerCancel={longPress.onPointerCancel}
             title={title}
             role="button"
             className="side-bar--list-item-container"

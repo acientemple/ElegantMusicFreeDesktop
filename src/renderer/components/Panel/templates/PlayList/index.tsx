@@ -8,6 +8,8 @@ import MusicFavorite from "@/renderer/components/MusicFavorite";
 import Tag from "@/renderer/components/Tag";
 import SvgAsset from "@/renderer/components/SvgAsset";
 import useVirtualList from "@/hooks/useVirtualList";
+import { useLongPress } from "@/hooks/useLongPress";
+import { isWeb } from "@/renderer/utils/is-web";
 import { rem, zIndexLevels } from "@/common/constant";
 import { showMusicContextMenu } from "@/renderer/components/MusicList";
 import MusicDownloaded from "@/renderer/components/MusicDownloaded";
@@ -79,6 +81,58 @@ export default function PlayList(props: IProps) {
             hotkeys.unbind("Ctrl+A", ctrlAHandler);
         };
     }, []);
+
+    /**
+     * 队列里的右键菜单：多选时对多首，否则对当前这一首。
+     */
+    const showQueueContextMenu = useCallback(
+        (
+            e: { clientX: number; clientY: number },
+            rowIndex: number,
+            rawItem: IMusic.IMusicItem,
+        ) => {
+            if (activeItems.size > 1) {
+                const selectedItems: IMusic.IMusicItem[] = [];
+                activeItems.forEach((index) => {
+                    const item = musicQueue[index];
+                    if (item) {
+                        selectedItems.push(item);
+                    }
+                });
+                showMusicContextMenu(
+                    selectedItems,
+                    e.clientX,
+                    e.clientY,
+                    "play-list",
+                );
+            } else {
+                lastActiveIndexRef.current = rowIndex;
+                setActiveItems(new Set([rowIndex]));
+                showMusicContextMenu(rawItem, e.clientX, e.clientY, "play-list");
+            }
+        },
+        [activeItems, musicQueue],
+    );
+
+    /** 触屏上没有右键，长按出菜单 */
+    const longPress = useLongPress((e) => {
+        const target = e.target as HTMLElement;
+        const node = target.closest?.(
+            "[data-queue-index]",
+        ) as HTMLElement | null;
+        if (!node) {
+            return;
+        }
+        const rowIndex = Number(node.dataset.queueIndex);
+        if (!Number.isFinite(rowIndex)) {
+            return;
+        }
+        const rawItem = musicQueue[rowIndex];
+        if (!rawItem) {
+            return;
+        }
+        showQueueContextMenu(e, rowIndex, rawItem);
+    });
 
     const onDrop = (fromIndex: number, toIndex: number) => {
         if (fromIndex === toIndex) {
@@ -166,6 +220,7 @@ export default function PlayList(props: IProps) {
                             return (
                                 <div
                                     key={virtualItem.rowIndex}
+                                    data-queue-index={rowIndex}
                                     style={{
                                         position: "absolute",
                                         left: 0,
@@ -179,32 +234,20 @@ export default function PlayList(props: IProps) {
                                         trackPlayer.playMusic(rawItem);
                                     }}
                                     onContextMenu={(e) => {
-                                        if (
-                                            activeItems.size > 1
-                                        ) {
-                                            const selectedItems: IMusic.IMusicItem[] = [];
-
-                                            activeItems.forEach(item => {
-                                                selectedItems.push(musicQueue[item]);
-                                            });
-
-                                            showMusicContextMenu(
-                                                selectedItems,
-                                                e.clientX,
-                                                e.clientY,
-                                                "play-list",
-                                            );
-                                        } else {
-                                            lastActiveIndexRef.current = virtualItem.rowIndex;
-                                            setActiveItems(new Set([virtualItem.rowIndex]));
-                                            showMusicContextMenu(
-                                                rawItem,
-                                                e.clientX,
-                                                e.clientY,
-                                                "play-list",
-                                            );
+                                        // 网页版要拦掉浏览器自带的右键菜单
+                                        if (isWeb()) {
+                                            e.preventDefault();
                                         }
+                                        showQueueContextMenu(
+                                            e,
+                                            virtualItem.rowIndex,
+                                            rawItem,
+                                        );
                                     }}
+                                    onPointerDown={longPress.onPointerDown}
+                                    onPointerMove={longPress.onPointerMove}
+                                    onPointerUp={longPress.onPointerUp}
+                                    onPointerCancel={longPress.onPointerCancel}
                                     onClick={() => {
                                         // 如果点击的时候按下shift
                                         if (hotkeys.shift) {
