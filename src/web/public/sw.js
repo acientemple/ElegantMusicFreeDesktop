@@ -8,10 +8,12 @@
  * - 静态资源：缓存优先。webpack 的产物文件名带 contenthash，
  *   内容变了文件名就变，不会拿到旧文件
  * - 接口请求（/api/**）：一律不缓存 —— 歌单、插件、音源都要实时
+ * - 语言包（/lang/**）：也不缓存 —— 文案一改就必须立刻生效，
+ *   缓存住旧语言包会让界面显示成原始的 key（比如 "web.mobile_tab.search"）
  * - 跨域请求：交给浏览器自己处理
  */
 
-const CACHE_NAME = "musicfree-web-v1";
+const CACHE_NAME = "musicfree-web-v2";
 
 /** 安装时预缓存的东西 */
 const PRECACHE = [
@@ -73,6 +75,11 @@ self.addEventListener("fetch", (event) => {
 
     // 接口一律走网络：歌单、插件、音源代理都不能吃缓存
     if (url.pathname.startsWith("/api/")) {
+        return;
+    }
+
+    // 语言包也走网络：文案改动要立刻生效
+    if (url.pathname.startsWith("/lang/")) {
         return;
     }
 
