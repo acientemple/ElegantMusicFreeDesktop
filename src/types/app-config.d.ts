@@ -126,6 +126,15 @@ interface _IAppConfig {
      */
     "webServer.url": string;
 
+    /**
+     * Web 服务端的中继令牌。
+     *
+     * 服务端配了 `MUSICFREE_RELAY_TOKEN` 时，桌面端必须带上同一个令牌，
+     * 才会被允许代跑插件调用（见 src/server/relay.ts）。
+     * 服务端没配就留空。
+     */
+    "webServer.token": string;
+
     /** 本地音乐配置 */
     "localMusic.watchDir": string[];
 

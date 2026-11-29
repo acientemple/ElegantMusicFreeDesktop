@@ -51,6 +51,7 @@ const _defaultAppConfig: IAppConfig =  {
     "normal.musicListColumnsShown": [],
     "backup.resumeBehavior": "append",
     "webServer.url": "",
+    "webServer.token": "",
     "normal.language": "zh-CN",
     "visualization.enabled": false,
     "visualization.effect": "random",

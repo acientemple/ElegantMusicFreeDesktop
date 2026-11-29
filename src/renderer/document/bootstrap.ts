@@ -17,6 +17,7 @@ import { setupMusicMv } from "@renderer/core/music-mv";
 import { setupMusicDuration } from "@renderer/core/music-duration";
 import { startVisualizationService } from "@renderer/core/visualization";
 import { pushLibraryToWebServer } from "@renderer/core/web-sync";
+import { setupWebRelay } from "@renderer/core/web-relay";
 import { setupCommandAndEvents } from "./commands";
 
 setAutoFreeze(false);
@@ -53,6 +54,9 @@ export default async function () {
             );
         }
     });
+
+    // 插件调用中继：服务端在海外调不通网易云 / 酷狗时，交给本机代跑
+    setupWebRelay();
 
     // 可视化：把播放中的音频接上分析链路（不介入播放本身）
     startVisualizationService();
