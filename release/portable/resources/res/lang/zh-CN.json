@@ -1,5 +1,6 @@
 {
   "common": {
+    "close": "关闭",
     "cancel": "取消",
     "confirm": "确认",
     "download": "下载",
@@ -156,6 +157,10 @@
     "export_sheet_fail": "导出失败：{{reason}}",
     "export_sheet_not_found": "未找到歌单",
     "import_sheet_from_file": "从文件导入歌单",
+    "import_from_server": "从服务器导入歌单",
+    "import_from_server_success": "已从服务器导入 {{sheets}} 个歌单 / {{music}} 首歌",
+    "import_from_server_empty": "服务器上还没有歌单",
+    "import_from_server_fail": "从服务器导入失败：{{reason}}",
     "import_sheet_success": "导入成功",
     "import_sheet_fail": "导入失败：{{reason}}",
     "import_sheet_invalid": "不是有效的歌单备份文件",
@@ -287,6 +292,8 @@
     "music_alternatives_origin_tag": "原唱",
     "music_alternatives_replaced": "已替换为完整版",
     "music_alternatives_replace_fail": "替换失败：{{reason}}",
+    "music_alternatives_searching": "正在搜索：{{plugins}}",
+    "music_alternatives_retry": "重试",
     "music_video_search": "搜索 MV",
     "music_video_search_empty": "没有找到这首歌的 MV",
     "music_video_search_unsupported": "没有插件支持搜索 MV",
@@ -398,7 +405,14 @@
       "languages": "语言",
       "toast_switch_language_fail": "切换语言失败",
       "check_prerelease": "检查更新时包含预发布版本（Beta）",
-      "always_on_top": "主窗口始终置顶（保持在其它窗口之上）"
+      "always_on_top": "主窗口始终置顶（保持在其它窗口之上）",
+      "web_server_url": "网页版服务端地址",
+      "web_server_push": "推送到服务端",
+      "web_server_pushing": "推送中…",
+      "web_server_push_success": "已推送 {{sheets}} 个歌单 / {{music}} 首歌",
+      "web_server_push_fail": "推送失败：{{reason}}",
+      "web_server_no_url": "请先填写服务端地址",
+      "web_server_hint": "填网页版部署到公网后的地址（例如 https://musicfree.example.com）。桌面版会把歌单推过去，手机上的网页版打开时就能自动导入。"
     },
     "play_music": {
       "case_sensitive_in_search": "歌单内搜索时区分大小写",
@@ -510,6 +524,8 @@
     },
     "visualization": {
       "enable": "启用可视化窗口",
+      "enable_inline": "启用可视化",
+      "effect_label": "效果",
       "effect": {
         "random": "随机轮换",
         "bars": "条形频谱",
@@ -556,6 +572,15 @@
     "load_more": "加载更多",
     "add_to_sheet": "加入歌单",
     "no_sheet_selected": "请先在左侧选择或新建一个歌单",
-    "added_to_sheet": "已加入歌单「{{sheet}}」"
+    "added_to_sheet": "已加入歌单「{{sheet}}」",
+    "play_all": "播放全部",
+    "install_prompt_title": "添加到主屏幕",
+    "install_prompt_desc": "点击 Safari 的「分享」按钮 → 「添加到主屏幕」，就能像本地 App 一样全屏使用",
+    "mobile_tab": {
+      "search": "搜索",
+      "sheets": "歌单"
+    },
+    "mobile_menu": "菜单",
+    "mobile_drawer_title": "全部功能"
   }
 }

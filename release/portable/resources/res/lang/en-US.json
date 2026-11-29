@@ -1,5 +1,6 @@
 {
   "common": {
+    "close": "Close",
     "cancel": "Cancel",
     "confirm": "Confirm",
     "download": "Download",
@@ -156,6 +157,10 @@
     "export_sheet_fail": "Export failed: {{reason}}",
     "export_sheet_not_found": "Playlist not found",
     "import_sheet_from_file": "Import Playlists from File",
+    "import_from_server": "Import Playlists from Server",
+    "import_from_server_success": "Imported {{sheets}} playlists / {{music}} songs from the server",
+    "import_from_server_empty": "There are no playlists on the server yet",
+    "import_from_server_fail": "Import from server failed: {{reason}}",
     "import_sheet_success": "Imported successfully",
     "import_sheet_fail": "Import failed: {{reason}}",
     "import_sheet_invalid": "Not a valid playlist backup file",
@@ -287,6 +292,8 @@
     "music_alternatives_origin_tag": "Original Artist",
     "music_alternatives_replaced": "Replaced with the full version",
     "music_alternatives_replace_fail": "Replace failed: {{reason}}",
+    "music_alternatives_searching": "Searching: {{plugins}}",
+    "music_alternatives_retry": "Retry",
     "music_video_search": "Search MV",
     "music_video_search_empty": "No MV found for this song",
     "music_video_search_unsupported": "No plugin supports MV search",
@@ -398,7 +405,14 @@
       "music_list_hide_columns": "Hide columns in song list",
       "languages": "Languages",
       "toast_switch_language_fail": "Switching language failed",
-      "always_on_top": "Keep the main window always on top"
+      "always_on_top": "Keep the main window always on top",
+      "web_server_url": "Web server address",
+      "web_server_push": "Push to server",
+      "web_server_pushing": "Pushing…",
+      "web_server_push_success": "Pushed {{sheets}} sheets / {{music}} songs",
+      "web_server_push_fail": "Push failed: {{reason}}",
+      "web_server_no_url": "Please fill in the server address first",
+      "web_server_hint": "The public address of your deployed web player (e.g. https://musicfree.example.com). The desktop app pushes its library there, so the web player on your phone can import it."
     },
     "play_music": {
       "case_sensitive_in_search": "Case-sensitive search in playlist",
@@ -510,6 +524,8 @@
     },
     "visualization": {
       "enable": "Enable visualization window",
+      "enable_inline": "Enable visualization",
+      "effect_label": "Effect",
       "effect": {
         "random": "Random rotation",
         "bars": "Bars",
@@ -556,6 +572,15 @@
     "load_more": "Load more",
     "add_to_sheet": "Add to sheet",
     "no_sheet_selected": "Select or create a sheet on the left first",
-    "added_to_sheet": "Added to sheet {{sheet}}"
+    "added_to_sheet": "Added to sheet {{sheet}}",
+    "play_all": "Play all",
+    "install_prompt_title": "Add to Home Screen",
+    "install_prompt_desc": "Tap the Share button in Safari → “Add to Home Screen” to use MusicFree fullscreen like a native app",
+    "mobile_tab": {
+      "search": "Search",
+      "sheets": "Sheets"
+    },
+    "mobile_menu": "Menu",
+    "mobile_drawer_title": "All"
   }
 }
