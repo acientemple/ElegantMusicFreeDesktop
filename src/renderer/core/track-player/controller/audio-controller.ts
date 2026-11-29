@@ -96,6 +96,26 @@ class AudioController extends ControllerBase implements IAudioController {
         this.audio.preload = "auto";
         this.audio.controls = false;
 
+        /**
+         * iOS Safari 的两个硬要求，缺一个就出问题：
+         *
+         * 1. **媒体元素必须在文档里**。
+         *    `new Audio()` 造出来的游离元素不在 DOM 中，iOS 会把它当成
+         *    随时可回收的后台资源：切后台 / 锁屏后播放会被掐断，
+         *    锁屏与控制中心里也拿不到「Now Playing」条目，
+         *    于是用户既看不到曲目信息，也没法从锁屏暂停/停止。
+         *    挂到一个隐藏容器里即可，桌面版（Electron）也没有副作用。
+         *
+         * 2. **必须带 `playsinline`**。
+         *    否则 iOS 会把媒体当成视频接管，试图全屏播放。
+         */
+        this.audio.setAttribute("playsinline", "");
+        this.audio.setAttribute("webkit-playsinline", "");
+        this.audio.style.display = "none";
+        if (typeof document !== "undefined" && document.body) {
+            document.body.appendChild(this.audio);
+        }
+
         ////// events
         this.audio.onplaying = () => {
             this.playerState = PlayerState.Playing;
