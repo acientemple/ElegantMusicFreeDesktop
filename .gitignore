@@ -98,6 +98,14 @@ tmp
 
 plugins
 
+# 部署用的插件副本要入库：PaaS 机器上没有桌面版的插件目录，
+# 镜像得自带插件（Dockerfile 会把 deploy/plugins 拷进 /app/plugins）。
+# 上面那条 `plugins` 不带斜杠，git 会在**任意层级**匹配目录名，
+# 所以必须显式把 deploy/plugins 重新包含进来。
+!deploy/
+!deploy/plugins/
+!deploy/plugins/**
+
 .VSCodeCounter
 
 .idea/

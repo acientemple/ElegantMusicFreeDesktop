@@ -14,3 +14,8 @@ npm-debug.log*
 MusicFree-*.json
 docs
 *.mftheme
+
+# 部署用的插件副本要进镜像（Dockerfile 会 COPY deploy/plugins）
+!deploy/
+!deploy/plugins/
+!deploy/plugins/**

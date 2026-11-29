@@ -18,6 +18,7 @@
     "build:web-server": "node scripts/build-web-server.js",
     "start:web": "node scripts/build-web.js && node scripts/build-web-server.js && node out/web-server/index.js",
     "verify:capture": "electron scripts/verify-visualization-capture.js",
+    "verify:web-deploy": "node scripts/verify-web-deploy-layout.js",
     "prepare": "husky"
   },
   "keywords": [],

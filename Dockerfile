@@ -15,11 +15,11 @@ RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY . .
 
 # 构建前端与服务端
-RUN node scripts/build-web.js \
-    && node scripts/build-web-server.js \
-    # 插件目录：仓库里是空的（.gitignore 忽略了 plugins），
-    # 建一个空目录，运行阶段 COPY 才不会因为源路径不存在而失败
-    && mkdir -p plugins
+RUN node scripts/build-web.js && node scripts/build-web-server.js
+
+# 内置插件：deploy/plugins/ 是入库的副本（服务器上没有桌面版的插件目录，
+# 镜像得自带插件）。拷成 /app/plugins，服务端启动时会再拷进数据目录。
+COPY deploy/plugins ./plugins
 
 # ── 运行阶段 ───────────────────────────────────────────────
 FROM node:22-bookworm-slim AS runtime
@@ -44,7 +44,7 @@ COPY --from=builder /app/web-dist ./web-dist
 COPY --from=builder /app/res ./res
 # 内置主题包：服务端启动时从这里拷进数据目录
 COPY --from=builder /app/themepacks ./themepacks
-# 插件：把 *.js 放进这个目录，服务端首次启动时会拷进数据目录
+# 内置插件：来自 deploy/plugins/（见构建阶段），服务端首次启动时拷进数据目录
 COPY --from=builder /app/plugins ./plugins
 
 # 歌单库 / 插件 / 配置都在这里，挂了卷才能跨重启保留
