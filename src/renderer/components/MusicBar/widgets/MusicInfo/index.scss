@@ -77,6 +77,21 @@ $width: 290px;
     }
   }
 
+  /**
+   * 触屏没有 hover，`:hover` 永远不会触发 ——
+   * 这个按钮就一直是 `opacity: 0`，等于消失，
+   * 手机上根本没法打开歌曲详情页。
+   *
+   * 所以在「没有精确指针」的设备上直接常显。
+   */
+  @media (hover: none) {
+    & .open-detail {
+      opacity: 1;
+      color: rgba($color: white, $alpha: 0.85);
+      background-color: rgba($color: #000000, $alpha: 0.35);
+    }
+  }
+
   & .music-cover {
     width: 44px;
     height: 44px;

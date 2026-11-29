@@ -27,18 +27,10 @@
     transition: background-image ease 300ms;
   }
 
-  & .hide-music-detail {
-    position: fixed;
-    right: 36px;
-    top: 36px;
-    $size: 28px;
-    width: $size;
-    height: $size;
-    & svg {
-      width: $size;
-      height: $size;
-    }
-  }
+  /**
+   * 「关闭歌曲详情页」按钮的样式放在
+   * `widgets/Header/index.scss`（只有那一处，别在这里重复写）。
+   */
 
   & .music-title {
     height: 4.8rem;
