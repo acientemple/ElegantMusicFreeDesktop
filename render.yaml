@@ -31,7 +31,9 @@ services:
             value: /data
           - key: MUSICFREE_BUILTIN_PLUGINS
             value: /app/plugins
-          # 音源代理的域名白名单。不填等于对外开放的转发口（SSRF），
-          # 逗号分隔，匹配方式见 src/server/proxy.ts。
+          # 音源代理的域名白名单。不填等于对外开放的转发口（SSRF）。
+          # 这里直接写死而不是 sync: false —— 白名单里全是公开的音乐 CDN 域名，
+          # 本来就不是密钥，写进仓库能让部署变成真正的一键（不用手填）。
+          # 匹配方式见 src/server/proxy.ts。
           - key: MUSICFREE_PROXY_ALLOWLIST
-            sync: false
+            value: music.126.net,music.qq.com,qqmusic.qq.com,gtimg.cn,kugou.com,kuwo.cn,bilibili.com,bilivideo.com,hdslb.com
