@@ -218,9 +218,23 @@ Tab 栏点击跳转并高亮、播放条压缩成「信息 + 控制 + 音量/队
 - ✅ 代理白名单：白名单外 → 拦下；白名单内的子域 → 放行；
   `music.126.net.evil.com` 这种后缀伪装 → 拦下
   （注意上游自己的 403 也会被原样转发，判定要靠响应体）
-- ⚠️ **镜像构建没实测** —— 本机没装 Docker。
-  Dockerfile 的路径与代码是对齐的（`out/web-server` → `../../themepacks` → `/app/themepacks`），
-  但 `docker build` 本身需要在有 Docker 的机器上跑一遍才算数。
+- ✅ **镜像目录布局**：本机没有 Docker，于是按 Dockerfile 的相对结构
+  （`out/web-server` / `web-dist` / `res` / `themepacks` / `plugins` / `data`）
+  在临时目录搭了一份，用 Dockerfile 里那套环境变量跑起来，
+  9 项全通过：health / SPA 首页 / manifest / sw.js / 图标 / 语言包 /
+  主题包列表 / 内置插件播种 / 内置主题播种（靠 `__dirname/../../themepacks` 解析）
+- ⚠️ **`docker build` 本身仍未实测**（本机没装 Docker）——
+  但上面那次模拟已经覆盖了 Dockerfile 里最容易出错的部分（目录布局 + 环境变量 + 种子逻辑）。
+
+### 模拟时踩出来的硬约束
+
+**运行期必须能解析到 `node_modules`。**
+服务端 bundle（`config/webpack.server.config.ts`）把第三方包一律留在外部引用
+（插件运行时要用一张假的 require 表在运行时 require 这些包，打包进去反而会坏），
+所以镜像里 `npm ci --omit=dev` 产出的 `/app/node_modules` 不能省。
+bundle 在 `/app/out/web-server/`，Node 往上找 `/app/node_modules` 正好找到。
+
+第一次跑模拟时直接报 `Cannot find module 'rimraf'` —— 就是漏了这一层。
 
 ## 批次 9 之后的待办
 

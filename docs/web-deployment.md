@@ -162,6 +162,32 @@ docker run -d -p 8787:8787 \
 
 打开 http://127.0.0.1:8787 。
 
+### 镜像里的目录长什么样
+
+```
+/app
+├── out/web-server/index.js   ← 服务端 bundle
+├── web-dist/                 ← 前端产物
+├── res/                      ← 语言包
+├── themepacks/               ← 内置主题包（服务端按 __dirname/../../themepacks 找）
+├── plugins/                  ← 内置插件目录（把 *.js 放这儿）
+├── node_modules/             ← 运行期依赖，不能省（见下）
+└── /data                     ← 数据目录（歌单库 / 插件 / 配置），挂卷才跨重启保留
+```
+
+> **`node_modules` 不能省**：服务端 bundle 把第三方包一律留在外部引用
+> （插件运行时要用一张假的 require 表在运行时 require 它们，打包进去反而会坏），
+> 所以 `npm ci --omit=dev` 的产物必须在 `/app/node_modules`，
+> bundle 在 `/app/out/web-server/`，Node 往上找一层正好找到。
+
+## 不用 Docker 也能跑
+
+```bash
+node scripts/build-web.js
+node scripts/build-web-server.js
+MUSICFREE_PROXY_ALLOWLIST="music.126.net,music.qq.com,..." node out/web-server/index.js
+```
+
 ## iPhone 上装成 App
 
 1. Safari 打开网址（**必须是 Safari**，Chrome 不支持「添加到主屏幕」成 PWA）
