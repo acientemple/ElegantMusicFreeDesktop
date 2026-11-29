@@ -487,6 +487,185 @@ async function partAlt() {
     );
 }
 
+/* --------------------- 第二轮：网易云搜索的绕行方案 --------------------- */
+
+/** 移动端 UA —— 网易云对桌面 Web 与移动端的风控策略不完全一样 */
+const MOBILE_UA =
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1';
+
+/** 真实浏览器里带的那些 cookie 键 —— 缺了可能被判定为脚本调用 */
+const NMTID = 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d';
+
+function neteaseCookie(extra) {
+    return [
+        `NMTID=${NMTID}`,
+        `_ntes_nuid=${NMTID}`,
+        'os=pc',
+        'appver=2.9.7',
+        ...(extra || []),
+    ].join('; ');
+}
+
+const COOKIE_VARIANTS = {
+    desktop: {
+        'user-agent': USER_AGENT,
+        referer: 'https://music.163.com/',
+        origin: 'https://music.163.com',
+        cookie: neteaseCookie(),
+        accept: 'application/json, text/plain, */*',
+    },
+    mobile: {
+        'user-agent': MOBILE_UA,
+        referer: 'https://music.163.com/',
+        cookie: neteaseCookie(['appver=8.9.20']),
+        accept: 'application/json, text/plain, */*',
+    },
+    anticheat: {
+        'user-agent': MOBILE_UA,
+        referer: 'https://music.163.com/',
+        origin: 'https://music.163.com',
+        cookie: neteaseCookie(),
+        'x-anticheatttoken': NMTID,
+        accept: 'application/json, text/plain, */*',
+    },
+};
+
+/** 换一个域名也许能绕开按域名做的风控 */
+const NETEASE_HOSTS = [
+    'https://music.163.com',
+    'https://m.music.163.com',
+    'https://interface3.music.163.com',
+    'https://interface.music.163.com',
+    'https://music.163api.com',
+];
+
+const NETEASE_SEARCH_PATHS = [
+    '/api/cloudsearch/pc',
+    '/api/search/get',
+    '/api/search/get/web',
+    '/api/search/pc',
+];
+
+/**
+ * 网易云搜索的绕行方案：换域名、换 UA、换 cookie 组合。
+ *
+ * 风控（code=-462）未必只看 IP —— 真实浏览器请求里还带着
+ * NMTID / _ntes_nuid / x-anticheatttoken 这些标识，
+ * 缺了也可能被判定为脚本调用。所以这几种组合都试一遍。
+ */
+async function partNetease3() {
+    const jobs = [];
+    // 1. 换域名
+    for (const host of NETEASE_HOSTS) {
+        jobs.push(
+            runProbe(`host:${host}/cloudsearch/pc`, async () => {
+                const res = await axios.get(`${host}/api/cloudsearch/pc`, {
+                    params: { s: '黄昏', type: 1, offset: 0, limit: 5 },
+                    headers: COOKIE_VARIANTS.desktop,
+                    timeout: TIMEOUT,
+                    validateStatus: () => true,
+                });
+                return {
+                    status: res.status,
+                    code: res.data?.code,
+                    count: res.data?.result?.songs?.length ?? null,
+                    data: excerpt(res.data),
+                };
+            }),
+        );
+    }
+    // 2. 换 UA 与 cookie 组合
+    for (const [variantName, headers] of Object.entries(COOKIE_VARIANTS)) {
+        for (const path of NETEASE_SEARCH_PATHS) {
+            jobs.push(
+                runProbe(`variant:${variantName}${path}`, async () => {
+                    const res = await axios.get(`https://music.163.com${path}`, {
+                        params: { s: '黄昏', type: 1, offset: 0, limit: 5, csrf_token: '' },
+                        headers,
+                        timeout: TIMEOUT,
+                        validateStatus: () => true,
+                    });
+                    return {
+                        status: res.status,
+                        code: res.data?.code,
+                        count: res.data?.result?.songs?.length ?? null,
+                        data: excerpt(res.data),
+                    };
+                }),
+            );
+        }
+    }
+    return Promise.all(jobs);
+}
+
+/** 境外的网易云代理镜像 */
+const MIRROR_ENDPOINTS = [
+    {
+        name: 'hitokoto.nm.search',
+        url: 'https://v1.hitokoto.cn/nm/search/黄昏',
+        params: { type: 'SONG', offset: 0, limit: 5 },
+    },
+    {
+        name: 'hitokoto.nm.detail',
+        url: 'https://v1.hitokoto.cn/nm/detail/190072',
+        params: {},
+    },
+    {
+        name: 'dskui.search',
+        url: 'http://y.dskui.com/api/music/search',
+        params: { s: '黄昏' },
+    },
+    {
+        name: 'oioweb.http.search',
+        url: 'http://api.oioweb.cn/search',
+        params: { keywords: '黄昏' },
+    },
+    {
+        name: 'oioweb.http.api.search',
+        url: 'http://api.oioweb.cn/api/search',
+        params: { keywords: '黄昏' },
+    },
+    {
+        name: 'vercel.five-roan',
+        url: 'https://netease-cloud-music-api-five-roan-88.vercel.app/search',
+        params: { keywords: '黄昏' },
+    },
+    {
+        name: 'vercel.omega',
+        url: 'https://netease-cloud-music-api-omega.vercel.app/search',
+        params: { keywords: '黄昏' },
+    },
+    {
+        name: 'vercel.kappa',
+        url: 'https://net-ease-cloud-music-kappa.vercel.app/search',
+        params: { keywords: '黄昏' },
+    },
+    {
+        name: 'neko.search',
+        url: 'https://project-neko.online/api/music/search',
+        params: { query: '黄昏', limit: 5 },
+    },
+];
+
+async function partMirrors() {
+    return Promise.all(
+        MIRROR_ENDPOINTS.map((endpoint) =>
+            runProbe(endpoint.name, async () => {
+                const res = await axios.get(endpoint.url, {
+                    params: endpoint.params,
+                    headers: PLAIN_HEADERS,
+                    timeout: TIMEOUT,
+                    validateStatus: () => true,
+                });
+                return {
+                    status: res.status,
+                    data: excerpt(res.data),
+                };
+            }),
+        ),
+    );
+}
+
 const PARTS = {
     ip: partIp,
     netease: partNetease,
@@ -495,6 +674,8 @@ const PARTS = {
     kugou: partKugou,
     meting: partMeting,
     alt: partAlt,
+    netease3: partNetease3,
+    mirrors: partMirrors,
 };
 
 /* ------------------------------ 插件入口 ------------------------------ */
