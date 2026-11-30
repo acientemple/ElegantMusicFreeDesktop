@@ -178,7 +178,7 @@
     "minimode": "迷你模式",
     "exit": "退出",
     "theme": "主题",
-    "play_list_jump": "定位到播放列表的开头 / 结尾（点击切换）"
+    "sheet_jump": "双击定位到当前歌单的开头 / 结尾（双击切换）"
   },
   "music_bar": {
     "open_music_detail_page": "打开歌曲详情页",
