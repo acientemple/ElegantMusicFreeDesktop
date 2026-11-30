@@ -398,7 +398,7 @@ const BILI_MIN_FULL_DURATION = 90;
 
 module.exports = {
     platform: PLATFORM,
-    version: '1.1.0',
+    version: '1.2.0',
     author: 'MusicFree',
     module: '搜索',
     defaultSearchType: 'music',
@@ -440,6 +440,10 @@ module.exports = {
      * B 站是「各平台被 VIP 墙挡住时」的救命稻草：用户上传的无损音质、
      * 完整版、官方 MV 往往比平台官方版本还全。
      *
+     * 但它是**兜底**：用户上传的版本音质与版本号都不如平台官方音源，
+     * 所以候选一律标成 `isFallback`，应用挑完整版时会排在其它平台后面，
+     * 只有在网易云 / QQ / 酷狗都找不到时才轮到它。
+     *
      * 检索式用**歌名**而不是「歌名 + 歌手」：
      * B 站标题里通常同时带歌名与歌手（`《反方向的钟》- 周杰伦`），
      * 只用歌名反而更容易命中 —— 带歌手会把「翻唱」「钢琴版」「纯音乐」也一起
@@ -460,6 +464,8 @@ module.exports = {
             .filter((item) => Number(item.duration || 0) >= BILI_MIN_FULL_DURATION)
             .map((item) => ({
                 ...item,
+                // 兜底源：有别的平台的完整版就别用 B 站的
+                isFallback: true,
                 // B 站的 artist 是 UP 主名，不是歌手。
                 // 标题里出现了歌手名，才算「原唱版本」。
                 isOriginArtist: artist

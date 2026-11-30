@@ -166,6 +166,82 @@ test("原曲声明的时长不像正常歌曲长度时，按时长取长的", ()
     assert.equal(picked?.id, "3");
 });
 
+test("兜底源排最后，有正经音源就别用救场的", () => {
+    const original = { platform: "p", id: "1", duration: 235 };
+    const picked = pickFullVersion(
+        original,
+        [
+            // 兜底源：原唱、时长也对得上，但它是救场的
+            {
+                platform: "bilibili",
+                id: "2",
+                duration: 235,
+                isOriginArtist: true,
+                isFallback: true,
+            },
+            // 平台官方版本：不是原唱，但也是正经音源
+            { platform: "qq", id: "3", duration: 235 },
+        ],
+        30,
+    );
+    assert.equal(picked?.id, "3");
+});
+
+test("原唱也不该盖过「不是兜底」这一条", () => {
+    // 兜底源是原唱、时长精确；正规源不是原唱
+    // 兜底优先级的判断在原唱判定之前
+    const picked = pickFullVersion(
+        { platform: "p", id: "1", duration: 235 },
+        [
+            {
+                platform: "bilibili",
+                id: "2",
+                duration: 236,
+                isOriginArtist: true,
+                isFallback: true,
+            },
+            { platform: "qq", id: "3", duration: 240 },
+        ],
+        30,
+    );
+    assert.equal(picked?.id, "3");
+});
+
+test("只有兜底源时照样能用它救场", () => {
+    const picked = pickFullVersion(
+        { platform: "p", id: "1", duration: 235 },
+        [
+            {
+                platform: "bilibili",
+                id: "2",
+                duration: 240,
+                isOriginArtist: true,
+                isFallback: true,
+            },
+        ],
+        30,
+    );
+    assert.equal(picked?.id, "2");
+});
+
+test("兜底源之间仍按原唱与时长排序", () => {
+    const picked = pickFullVersion(
+        { platform: "p", id: "1", duration: 235 },
+        [
+            { platform: "b", id: "2", duration: 300, isFallback: true },
+            {
+                platform: "b",
+                id: "3",
+                duration: 235,
+                isOriginArtist: true,
+                isFallback: true,
+            },
+        ],
+        30,
+    );
+    assert.equal(picked?.id, "3");
+});
+
 test("没有合格的候选就返回 null", () => {
     assert.equal(
         pickFullVersion({ platform: "p", id: "1", duration: 30 }, []),

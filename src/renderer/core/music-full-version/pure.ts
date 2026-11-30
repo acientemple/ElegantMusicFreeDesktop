@@ -41,6 +41,16 @@ export interface IVersionItem {
     duration?: number | null;
     /** 是不是原唱 */
     isOriginArtist?: boolean | null;
+    /**
+     * 是不是兜底源。
+     *
+     * 有些源不是「首选音源」，只是「实在没别的了才用」的救场：
+     * 比如哔哩哔哩上用户上传的版本 —— 时长准、原唱判定也准，
+     * 但音质与版本不如平台官方音源。
+     * 标上这个位，挑选完整版时会把它排在其它候选后面；
+     * 只有在没有别的选择时才轮到它。
+     */
+    isFallback?: boolean | null;
 }
 
 /**
@@ -181,6 +191,8 @@ export function isFullVersionCandidate(
  * 从候选里挑一个最好的完整版。
  *
  * 排序：
+ * 0. **兜底源排最后** —— 插件把候选标成 `isFallback` 时，
+ *    有正经音源就绝不选它，只在没别的选择时才用它救场；
  * 1. 原唱优先；
  * 2. 同为原唱时，**时长最接近原曲声明时长**的优先 ——
  *    原曲声明的时长就是这首歌本身的长度（条目上写的是完整歌曲的时长），
@@ -202,6 +214,12 @@ export function pickFullVersion<T extends IVersionItem>(
         return null;
     }
     valid.sort((a, b) => {
+        // 0. 兜底源排最后：有正经音源就别用救场的
+        const aFallback = a.isFallback ? 1 : 0;
+        const bFallback = b.isFallback ? 1 : 0;
+        if (aFallback !== bFallback) {
+            return aFallback - bFallback;
+        }
         // 1. 原唱优先
         const aOrigin = a.isOriginArtist ? 1 : 0;
         const bOrigin = b.isOriginArtist ? 1 : 0;
