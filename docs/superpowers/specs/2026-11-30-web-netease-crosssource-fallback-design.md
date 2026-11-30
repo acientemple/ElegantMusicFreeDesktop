@@ -180,8 +180,19 @@ accept-language / sec-fetch-*）、请求方式（axios 默认、`proxy: false`�
 1. 直连按几种常见请求姿势依次试（`axios` 默认 → `proxy: false` →
    浏览器形状的请求头 → 原生 `fetch`），谁先回 `status=1` 就用谁；
 2. 全失败时，退回「按同名歌去 QQ 音乐取流」（QQ 的 `vkeys` 取链在海外是通的）；
-3. 网页服务端场景再退一步：改走服务端自己的 `/api/proxy` 转发口
-   （桌面版没有 `PORT` 环境变量，这条路自动跳过）。
+3. 网页服务端场景再退一步：改走服务端自己的 `/api/proxy` 转发口。
+
+第 3 步有个坑：**插件里的 `process.env` 不是真正的环境变量**，
+宿主把 `env` 对象同时传给了 `process.env`（见 `src/shared/plugin-manager/main/plugin.ts`），
+里面只有 `os / appVersion / lang / getUserVariables`。
+所以端口不能从 `process.env.PORT` 读 —— 实测读出来是空串，
+于是这条兜底一开始根本没触发。
+
+做法是让服务端把自己的端口通过宿主通道交给插件：
+
+- `src/server/index.ts`：`process.env.MUSICFREE_WEB_SERVER_PORT = String(port)`；
+- `src/shared/plugin-manager/main/plugin.ts`：`env` 对象里多一个 `webServerPort`；
+- 插件：`getEnv().webServerPort`（桌面版是空串，自动跳过这条路）。
 
 **网页版的播放本来就依赖「桌面端中继」**（见 `src/server/relay.ts`）：
 服务端取不到结果时，把插件调用转发给用户自己的桌面端执行 ——

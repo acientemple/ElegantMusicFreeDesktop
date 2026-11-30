@@ -110,6 +110,8 @@ const KG_SINGER_INFO_API = 'https://mobileservice.kugou.com/api/v3/singer/info';
 const KG_SINGER_SONG_API = 'https://mobileservice.kugou.com/api/v3/singer/song';
 const KG_PLAY_API = 'https://m.kugou.com/app/i/getSongInfo.php';
 const KG_ID_PREFIX = 'kg:';
+/** 被酷狗限流（errcode=1002）后，等多久再重试 */
+const KG_RETRY_DELAY = 1500;
 
 const GLOBAL_CHART_KEYWORDS = [
     'Billboard',
@@ -138,6 +140,10 @@ const LRCLIB_TIMEOUT = 3000;
 
 /** QQ 音乐取流接口（落月 API），按 songmid 换直链 */
 const QQ_LINK_API = 'https://api.vkeys.cn/music/tencent/song/link';
+/** QQ 音乐的老检索接口（境内好用，境外恒空） */
+const QQ_SEARCH_API = 'https://c.y.qq.com/soso/fcgi-bin/client_search_cp';
+/** QQ 音乐的联想检索接口（境外可用，直接给 songmid） */
+const QQ_SMARTBOX_API = 'https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg';
 /**
  * QQ 取流的音质档位：2=48k 3=96k 4=191k 6=128k 7=189k(ogg) 8=320k 9=338k(ogg) 10=flac
  * 有些歌只发了高音质、没有 128k 档，所以 standard 里补上 8/7 兜住
@@ -217,30 +223,68 @@ async function fallbackGet(url, params, headers, timeout) {
 /**
  * 在 QQ 音乐里按「歌名 + 歌手」检索候选，按匹配度从高到低排。
  * 歌词兜底与音源兜底共用这一份检索结果。
+ *
+ * ## 两个接口的分工
+ *
+ * - `client_search_cp`：老接口，分页多、结果全，**境内首选**；
+ *   但它在境外（Render 新加坡节点）恒返回空列表。
+ * - `smartbox_new.fcg`：联想接口，结果少（一般 1~3 条）但**境外可用**，
+ *   而且直接给 `mid`（songmid），正是取流接口要的东西。
+ *   「完整版搜索」插件的 QQ 专辑检索用的就是它，线上实测境外能出结果。
+ *
+ * 所以老接口拿不到东西时，一律退到 smartbox 兜底。
  */
 async function searchQQSongsByName(title, artist) {
     const query = [title, artist].filter(Boolean).join(' ').trim();
     if (!query) {
         return [];
     }
-    const data = await fallbackGet(
-        'https://c.y.qq.com/soso/fcgi-bin/client_search_cp',
+    const candidates = [];
+
+    const legacy = await fallbackGet(
+        QQ_SEARCH_API,
         { p: 1, n: 10, w: query, format: 'json' },
         { referer: 'https://y.qq.com/' },
-    );
-    const list = (data && data.data && data.data.song && data.data.song.list) || [];
-    return list
-        .map((song) => {
-            const singer = (song.singer || [])
-                .map((item) => item && item.name)
-                .filter(Boolean)
-                .join(' / ');
-            return {
-                songmid: song.soundmid || song.songmid,
-                score: songMatchScore(song.songname || '', singer, title, artist),
-            };
-        })
+    ).catch(() => null);
+    for (const song of legacy?.data?.song?.list || []) {
+        const singer = (song.singer || [])
+            .map((item) => item && item.name)
+            .filter(Boolean)
+            .join(' / ');
+        candidates.push({
+            songmid: song.soundmid || song.songmid,
+            songname: song.songname || '',
+            singer,
+        });
+    }
+
+    if (!candidates.length) {
+        // 联想接口用「歌名 + 歌手」命中不了时，再只用歌名试一次
+        for (const key of [...new Set([query, String(title || '').trim()].filter(Boolean))]) {
+            const smart = await fallbackGet(
+                QQ_SMARTBOX_API,
+                { key, format: 'json', inCharset: 'utf8', outCharset: 'utf-8' },
+                { referer: 'https://y.qq.com/' },
+            ).catch(() => null);
+            for (const item of smart?.data?.song?.itemlist || []) {
+                candidates.push({
+                    songmid: item.mid,
+                    songname: item.name || '',
+                    singer: item.singer || '',
+                });
+            }
+            if (candidates.length) {
+                break;
+            }
+        }
+    }
+
+    return candidates
         .filter((item) => item.songmid)
+        .map((item) => ({
+            songmid: item.songmid,
+            score: songMatchScore(item.songname, item.singer, title, artist),
+        }))
         .sort((a, b) => b.score - a.score);
 }
 
@@ -961,51 +1005,45 @@ async function fetchKugouTracks(url, params) {
 /**
  * 酷狗取流：hash 换直链。
  *
- * playInfo 这个接口对海外出口很挑：同一台机器上，网页服务端的代理转发能拿到
- * 直链，插件自己用 axios 同一个 URL 却只拿到 `errcode=1002（操作太频繁）`。
- * 头部怎么拼都可能踩到它的风控，所以这里把几种常见姿势都试一遍，
- * 谁先返回 status=1 就用谁。
+ * ## 这里踩过的坑（重要，别改回去）
+ *
+ * 最早写成「几种请求姿势挨个试」，一次取链要连打 4~5 个请求。
+ * 酷狗对同一出口 IP 的请求频率很敏感，连打之后会返回
+ * `errcode=1002（您操作太频繁了，请稍后再试）`，
+ * 结果**反而把本来能取到的直链也弄没了**。
+ *
+ * 事后在境内、境外各测了一轮同一个 hash，结论是：
+ *
+ * | hash | 境内直连 | 境外直连 |
+ * | --- | --- | --- |
+ * | 免费曲 `5bab14e...` | `status=1` + sharefs 直链 | `status=1` + sharefs 直链 |
+ * | 付费曲 `A6049AB...`（周杰伦《反方向的钟》） | `status=0, error=需要付费` | `status=0, error=需要付费` |
+ *
+ * 也就是说**境外并没有被特殊对待**，「需要付费」是正常答案而不是错误，
+ * 之前的 1002 是自己打出来的。
+ *
+ * 所以正确做法是：问一次，看清楚答案再决定下一步。
+ *
+ * - `status=1` → 有直链，直接用；
+ * - `status=0` → 这首在酷狗是付费曲，**立刻**转 QQ 音乐同名取流；
+ *   换个姿势再问一遍，答案只会是一样的，还白白多打一次请求；
+ * - `errcode=1002` → 临时风控，等一会儿重试一次；
+ * - 网络异常 → 换一种请求姿势试一次。
  */
 async function fetchKugouSource(hash) {
     if (!hash) {
         return null;
     }
-    const params = { cmd: 'playInfo', hash: String(hash) };
     const url = `${KG_PLAY_API}?cmd=playInfo&hash=${encodeURIComponent(String(hash))}`;
     const referer = 'https://www.kugou.com/';
-    const attempts = [
+
+    const shapes = [
         {
-            name: 'axios 默认',
+            name: 'axios',
             run: () =>
                 axios.get(KG_PLAY_API, {
-                    params,
+                    params: { cmd: 'playInfo', hash: String(hash) },
                     headers: { 'user-agent': USER_AGENT, referer },
-                    timeout: 10000,
-                }),
-        },
-        {
-            // 容器里若配了 HTTPS_PROXY，axios 会走代理，出口 IP 就不对了
-            name: 'axios 不走环境代理',
-            run: () =>
-                axios.get(KG_PLAY_API, {
-                    params,
-                    headers: { 'user-agent': USER_AGENT, referer },
-                    timeout: 10000,
-                    proxy: false,
-                }),
-        },
-        {
-            // 浏览器形状的请求头 + 显式 host，和网页服务端转发出去的形状一致
-            name: 'axios 浏览器形状',
-            run: () =>
-                axios.get(url, {
-                    headers: {
-                        accept: '*/*',
-                        'accept-encoding': 'gzip, deflate',
-                        'user-agent': USER_AGENT,
-                        referer,
-                        host: 'm.kugou.com',
-                    },
                     timeout: 10000,
                 }),
         },
@@ -1023,31 +1061,60 @@ async function fetchKugouSource(hash) {
         },
     ];
 
-    for (const attempt of attempts) {
+    /** 从 playInfo 的响应里挑出直链 */
+    const pickUrl = (data) =>
+        data?.url || (Array.isArray(data?.backup_url) ? data.backup_url[0] : '') || '';
+
+    let rateLimited = false;
+    for (const shape of shapes) {
         let data = null;
         try {
-            const res = await attempt.run();
+            const res = await shape.run();
             data = res?.data ?? res;
         } catch (e) {
+            // 这一姿势没打通（超时 / 连接失败），换下一种
             continue;
         }
-        if (!data || Number(data.status) !== 1) {
+        if (!data) {
             continue;
         }
-        const playUrl =
-            data.url || (Array.isArray(data.backup_url) ? data.backup_url[0] : '');
+        if (Number(data.errcode) === 1002) {
+            // 临时风控：整台机器的出口 IP 都被限了，换姿势也没用
+            rateLimited = true;
+            break;
+        }
+        if (Number(data.status) !== 1) {
+            // 付费曲 / hash 失效：答案已经明确，不用再问
+            return null;
+        }
+        const playUrl = pickUrl(data);
         if (playUrl) {
             return { url: playUrl };
         }
+        return null;
     }
 
-    // 直连全被风控挡住时（网页版服务端在海外），改走服务端自带的转发口：
-    // 同一个 URL，服务端转发出去反而能拿到直链。
+    // 被限流了：等一会儿再试一次，别把窗口越撞越紧
+    if (rateLimited) {
+        await new Promise((resolve) => setTimeout(resolve, KG_RETRY_DELAY));
+        try {
+            const res = await shapes[0].run();
+            const data = res?.data ?? res;
+            if (data && Number(data.status) === 1) {
+                const playUrl = pickUrl(data);
+                if (playUrl) {
+                    return { url: playUrl };
+                }
+            }
+        } catch (e) {
+            // 继续往下走
+        }
+    }
+
+    // 直连实在拿不到时（网页版服务端在海外），改走服务端自带的转发口
     const viaProxy = await fetchViaServerProxy(url, referer);
     if (viaProxy && Number(viaProxy.status) === 1) {
-        const playUrl =
-            viaProxy.url ||
-            (Array.isArray(viaProxy.backup_url) ? viaProxy.backup_url[0] : '');
+        const playUrl = pickUrl(viaProxy);
         if (playUrl) {
             return { url: playUrl };
         }
@@ -1083,37 +1150,6 @@ async function fetchViaServerProxy(url, referer) {
     } catch (e) {
         return null;
     }
-}
-
-
-/** 临时诊断：把服务端转发口这条路的实际情况报出来 */
-async function probeServerProxy(hash) {
-    const out = {
-        envPort: String(getEnv().webServerPort || ''),
-        hasFetch: typeof fetch === 'function',
-    };
-    const url = `${KG_PLAY_API}?cmd=playInfo&hash=${encodeURIComponent(String(hash))}`;
-    const ports = [String(getEnv().webServerPort || ''), '8787', '8788'].filter(Boolean);
-    for (const port of ports) {
-        try {
-            const headers = JSON.stringify({
-                'user-agent': USER_AGENT,
-                referer: 'https://www.kugou.com/',
-            });
-            const res = await fetch(
-                `http://127.0.0.1:${port}/api/proxy?url=${encodeURIComponent(url)}` +
-                    `&method=GET&headers=${encodeURIComponent(headers)}`,
-            );
-            const text = await res.text();
-            out['p' + port] = {
-                http: res.status,
-                body: text.slice(0, 160),
-            };
-        } catch (e) {
-            out['p' + port] = { err: String(e?.message || e).slice(0, 160) };
-        }
-    }
-    return out;
 }
 
 module.exports = {
@@ -1504,10 +1540,6 @@ module.exports = {
 
         // 酷狗兜底通道的曲目：网易云没有这首歌，直接走 QQ 音乐与 LRCLIB
         if (parsed.source === 'kg') {
-            const probe = await probeServerProxy(parsed.nativeId);
-            if (probe) {
-                return { rawLrc: 'PROBE:' + JSON.stringify(probe), translation: '' };
-            }
             // 只用条目自带的信息反查，别拿 kg: 开头的 id 去问网易云
             const song = {
                 title: String(musicItem?.title || '').trim(),
