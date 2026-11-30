@@ -447,10 +447,18 @@ async function metingFetchPlaySource(id) {
  *
  * 两条都拿不到就返回空，交给上层报错。
  */
-async function aggregatedFetchPlaySources(ids) {
+async function aggregatedFetchPlaySources(ids, budget = AGGREGATOR_BUDGET) {
     const sources = new Map();
     const missing = [];
-    for (const id of ids) {
+    const startedAt = Date.now();
+    // Meting 逐个查是串行的，十二三个候选就是二十多次串行往返。
+    // 限流并发即可 —— 它只是个重定向服务，不按并发限流。
+    await mapWithLimit(ids, 6, async (id) => {
+        // 预算用完了就不再往下试 —— 这层本来就是最慢也最不可靠的一层
+        if (Date.now() - startedAt > budget) {
+            missing.push(id);
+            return;
+        }
         try {
             const meting = await metingFetchPlaySource(id);
             if (meting?.url) {
@@ -461,11 +469,20 @@ async function aggregatedFetchPlaySources(ids) {
         } catch (e) {
             missing.push(id);
         }
-    }
+    });
     if (missing.length) {
-        const gd = await gdFetchPlaySources(missing);
-        for (const [id, source] of gd) {
-            sources.set(id, source);
+        // GD音乐台只能串行发（并发会被 503），而且每首 4~8 秒。
+        // 剩下的预算只够试几个，剩下的放弃。
+        const left = budget - (Date.now() - startedAt);
+        if (left > GD_TIMEOUT) {
+            const limit = Math.max(
+                0,
+                Math.min(missing.length, Math.floor(left / GD_TIMEOUT)),
+            );
+            const gd = await gdFetchPlaySources(missing.slice(0, limit));
+            for (const [id, source] of gd) {
+                sources.set(id, source);
+            }
         }
     }
     return sources;
@@ -1622,8 +1639,12 @@ async function searchMulti(query, limit, offset = 0, merge = false) {
         ? songs.length < MERGE_SOURCE_THRESHOLD
         : !songs.length;
     if (needMoreSources) {
-        const qq = await searchViaChannel('QQ音乐', () => searchQq(query, limit));
-        const kg = await searchViaChannel('酷狗', () => searchKugou(query, limit));
+        // QQ 音乐与酷狗之间没有依赖，并发跑 ——
+        // 原来是串行，白白多花一个源的往返时间。
+        const [qq, kg] = await Promise.all([
+            searchViaChannel('QQ音乐', () => searchQq(query, limit)),
+            searchViaChannel('酷狗', () => searchKugou(query, limit)),
+        ]);
         if (!qq.ok) {
             errors.push(`${qq.channel}: ${qq.message}`);
         }
@@ -1658,6 +1679,45 @@ const MERGE_SOURCE_THRESHOLD = 5;
 const CANDIDATE_QUOTA = { ne: 25, qq: 10, kg: 12 };
 
 /**
+ * 取链分批的大小。
+ *
+ * 候选已经按相关性排好序，排在前面的那几个最可能就是整轨。
+ * 一批一批取，攒够整轨就停，不必把几十个候选挨个查一遍播放地址。
+ */
+const SOURCE_BATCH_SIZE = 12;
+
+/**
+ * 确认到多少条整轨就停手。
+ *
+ * 5 条足够「搜索完整播放版本」弹窗给出可选项，
+ * 而排在最前面的那批候选本来就是最可能命中的那些。
+ */
+const ENOUGH_FULL_TRACKS = 5;
+
+/**
+ * 境内聚合通道最多送几个 id 进去。
+ *
+ * 它串行、每首 4~8 秒，而且实测经常是坏的（返回空 / 503）。
+ * 排在后面的候选本来就不如前面的有希望，送进去只是白等。
+ */
+const AGGREGATOR_LIMIT = 4;
+
+/**
+ * 境内聚合通道的总时间预算（毫秒）。超了就放弃这一层。
+ */
+const AGGREGATOR_BUDGET = 10000;
+
+/**
+ * 已经找到这么多条整轨之后，就别再碰聚合通道了。
+ *
+ * 聚合通道只能救网易云的 VIP 曲目（境外 IP 官方接口给不出直链，
+ * 国内则是 VIP 歌要登录），救不了 QQ 与酷狗。
+ * 既然已经命中了整轨，再花十几秒去多凑几条只是拖慢整体响应 ——
+ * 「搜索完整播放版本」弹窗要的是可选项，自动换完整版要的是命中一个。
+ */
+const AGGREGATOR_MIN_FULL_TRACKS = 2;
+
+/**
  * 按来源限量取候选。
  *
  * 网易云是批量接口，试 25 个也就一两次请求；
@@ -1679,15 +1739,9 @@ function limitCandidates(songs) {
 }
 
 /**
- * 取候选的播放信息。
- *
- * 网易云走批量接口（一次 25 个 id），
- * QQ 与酷狗只能一个个取，所以每个来源都限量，只试排名靠前的那些。
- *
- * @returns Map<候选 id, { url, time, size, br }>，time 是可播时长（毫秒）
+ * 把候选按来源分组。
  */
-async function fetchPlaySources(songs) {
-    const sources = new Map();
+function groupCandidates(songs) {
     const groups = { ne: [], qq: [], kg: [] };
     for (const song of songs || []) {
         const parsed = parseSourceId(song?.id);
@@ -1695,66 +1749,106 @@ async function fetchPlaySources(songs) {
             continue;
         }
         if (groups[parsed.source]) {
-            groups[parsed.source].push({ song, nativeId: parsed.nativeId });
+            groups[parsed.source].push({
+                song,
+                nativeId: parsed.nativeId,
+                source: parsed.source,
+            });
         }
     }
+    return groups;
+}
 
-    // 网易云：批量接口
-    if (groups.ne.length) {
-        const ids = groups.ne.map((it) => it.nativeId);
-        for (let i = 0; i < ids.length; i += ID_CHUNK_SIZE) {
-            const chunk = ids.slice(i, i + ID_CHUNK_SIZE);
-            try {
-                const data = await request('/api/song/enhance/player/url', {
-                    ids: JSON.stringify(chunk),
-                    br: CHECK_BR,
+/**
+ * 第一层：网易云官方的批量接口。
+ *
+ * 一次请求能查 25 个 id，是整条链路里最便宜的一步。
+ */
+async function fetchOfficialSources(groups, sources) {
+    if (!groups.ne.length) {
+        return;
+    }
+    const ids = groups.ne.map((it) => it.nativeId);
+    for (let i = 0; i < ids.length; i += ID_CHUNK_SIZE) {
+        const chunk = ids.slice(i, i + ID_CHUNK_SIZE);
+        try {
+            const data = await request('/api/song/enhance/player/url', {
+                ids: JSON.stringify(chunk),
+                br: CHECK_BR,
+            });
+            for (const item of data?.data || []) {
+                sources.set(String(item.id), {
+                    url: toHttps(String(item.url || '')),
+                    time: Number(item.time || 0),
+                    size: Number(item.size || 0),
+                    br: Number(item.br || CHECK_BR),
                 });
-                for (const item of data?.data || []) {
-                    sources.set(String(item.id), {
-                        url: toHttps(String(item.url || '')),
-                        time: Number(item.time || 0),
-                        size: Number(item.size || 0),
-                        br: Number(item.br || CHECK_BR),
-                    });
-                }
-            } catch (e) {
-                // 这一批取不到就交给下面的聚合通道兜底
             }
-        }
-        // 直连没给出可用链接的（境外 IP 会拿到 url: null），
-        // 改走境内聚合通道。
-        const missing = groups.ne.filter((it) => !sources.get(it.nativeId)?.url);
-        if (missing.length) {
-            try {
-                const aggregated = await aggregatedFetchPlaySources(
-                    missing.map((it) => it.nativeId),
-                );
-                for (const [id, source] of aggregated) {
-                    sources.set(id, source);
-                }
-            } catch (e) {
-                // 聚合通道也不通就留着空，取链时会报错
-            }
+        } catch (e) {
+            // 这一批取不到就交给聚合通道兜底
         }
     }
+}
 
-    // QQ 音乐：只能逐个取
-    await mapWithLimit(groups.qq, 4, async (it) => {
-        const source = await fetchQqSource(it.nativeId, 'standard');
-        if (source?.url) {
-            sources.set(String(it.song.id), source);
+/**
+ * 第二层：QQ 音乐与酷狗。
+ *
+ * 只能逐个取，但两个源之间没有依赖 —— 合成一批一起跑，
+ * 比先 QQ 再酷狗的两段串行快一倍。
+ */
+async function fetchThirdPartySources(groups, sources) {
+    await mapWithLimit(
+        [...groups.qq, ...groups.kg],
+        6,
+        async (it) => {
+            const source =
+                it.source === 'qq'
+                    ? await fetchQqSource(it.nativeId, 'standard')
+                    : await fetchKugouSource(it.nativeId);
+            if (source?.url) {
+                sources.set(String(it.song.id), source);
+            }
+        },
+    );
+}
+
+/**
+ * 第三层：境内聚合通道（Meting / GD音乐台）。
+ *
+ * 这是最慢的一层，也是最不可靠的一层：
+ * - 它串行发请求，一首歌 4~8 秒；
+ * - 实测（2026-12-01）Meting 返回空响应、GD音乐台的网易云通道 503，
+ *   等于每个 id 白等好几秒却什么也换不到。
+ *
+ * 所以只有前两层都没凑够整轨时才走它，而且**限量限时**：
+ * 送进去的 id 越多越慢，而排在后面的候选本来就不如前面的有希望。
+ *
+ * @param budget 这一层可以花掉的总时间（毫秒）
+ */
+async function fetchAggregatorSources(groups, sources, budget = AGGREGATOR_BUDGET) {
+    const missing = groups.ne
+        .filter((it) => !sources.get(it.nativeId)?.url)
+        .slice(0, AGGREGATOR_LIMIT);
+    if (!missing.length) {
+        return;
+    }
+    const startedAt = Date.now();
+    try {
+        const aggregated = await aggregatedFetchPlaySources(
+            missing.map((it) => it.nativeId),
+            budget,
+        );
+        for (const [id, source] of aggregated) {
+            // 不能覆盖官方接口已经给的结果：
+            // 聚合通道给回来的常常是 45 秒试听，而官方给的是整轨。
+            // 覆盖之后好数据被坏数据顶掉，整轨判定反而过不了。
+            if (!sources.get(id)?.url && source?.url) {
+                sources.set(id, source);
+            }
         }
-    });
-
-    // 酷狗：只能逐个取
-    await mapWithLimit(groups.kg, 4, async (it) => {
-        const source = await fetchKugouSource(it.nativeId);
-        if (source?.url) {
-            sources.set(String(it.song.id), source);
-        }
-    });
-
-    return sources;
+    } catch (e) {
+        // 聚合通道也不通就留着空，取链时会报错
+    }
 }
 
 // 整轨判定：播放地址接口的 time 字段是这段音源实际能播的时长，
@@ -1836,10 +1930,64 @@ async function pickFullTrack(songs, origin) {
     // 先按相关性排序，再限量取链 —— 逐个取链的来源不能全量试
     usable.sort((a, b) => scoreCandidate(b, origin) - scoreCandidate(a, origin));
     const limited = limitCandidates(usable);
-    const sources = await fetchPlaySources(limited);
-    const full = limited.filter((song) =>
-        isFullTrack(song, sources.get(String(song.id))),
-    );
+
+    /**
+     * 分批取链，攒够整轨就停。
+     *
+     * 取链是整条链路里最贵的一步，而且各通道的代价差着两个数量级：
+     *
+     * | 层 | 通道 | 单次成本 |
+     * | --- | --- | --- |
+     * | 1 | 网易云官方批量接口 | 一次请求查 25 首 |
+     * | 2 | QQ 音乐 / 酷狗 | 逐个查，可并发 |
+     * | 3 | 境内聚合（Meting / GD） | 串行，每首 4~8 秒，还经常是坏的 |
+     *
+     * 所以按代价从低到高逐层试：**便宜的层先出结果，够数了就不碰慢的层**。
+     * 以前是无条件走完三层，网易云明明已经给出了足够的整轨，
+     * 还要再白等一分钟的聚合通道。
+     *
+     * 候选已经按相关性排好序，排在最前面的那几个最可能就是整轨，
+     * 确认到足够的整轨之后就没必要把剩下的候选也挨个查一遍了。
+     */
+    const sources = new Map();
+    const full = [];
+    const collectFull = (batch) => {
+        for (const song of batch) {
+            if (isFullTrack(song, sources.get(String(song.id)))) {
+                full.push(song);
+            }
+        }
+    };
+    for (let i = 0; i < limited.length; i += SOURCE_BATCH_SIZE) {
+        const batch = limited.slice(i, i + SOURCE_BATCH_SIZE);
+        const groups = groupCandidates(batch);
+
+        // 第一层：网易云官方（一次批量请求）
+        await fetchOfficialSources(groups, sources);
+        collectFull(batch);
+        if (full.length >= ENOUGH_FULL_TRACKS) {
+            break;
+        }
+
+        // 第二层：QQ 音乐与酷狗（并发）
+        await fetchThirdPartySources(groups, sources);
+        collectFull(batch);
+        if (full.length >= ENOUGH_FULL_TRACKS) {
+            break;
+        }
+
+        // 第三层：境内聚合通道（慢且常坏，限量限时）
+        // 已经命中了整轨就不碰它 —— 它救不了 QQ 与酷狗，多等十几秒
+        // 换不来更多可选项，却会把响应时间拖垮。
+        if (full.length < AGGREGATOR_MIN_FULL_TRACKS) {
+            await fetchAggregatorSources(groups, sources);
+            collectFull(batch);
+            if (full.length >= ENOUGH_FULL_TRACKS) {
+                break;
+            }
+        }
+    }
+
     full.sort((a, b) => scoreCandidate(b, origin) - scoreCandidate(a, origin));
     return full
         .map((song) => {
@@ -1932,10 +2080,35 @@ async function pickInstrumentalTrack(songs, origin) {
     // 先按相关性排序，再限量取链 —— 逐个取链的来源不能全量试
     usable.sort((a, b) => scoreInstrumental(b, origin) - scoreInstrumental(a, origin));
     const limited = limitCandidates(usable);
-    const sources = await fetchPlaySources(limited);
-    const full = limited.filter((song) =>
-        isFullTrack(song, sources.get(String(song.id))),
-    );
+    // 伴奏候选同样按「便宜的层先试、够数就停」的顺序走
+    const sources = new Map();
+    const full = [];
+    const collectFull = (batch) => {
+        for (const song of batch) {
+            if (isFullTrack(song, sources.get(String(song.id)))) {
+                full.push(song);
+            }
+        }
+    };
+    for (let i = 0; i < limited.length; i += SOURCE_BATCH_SIZE) {
+        const batch = limited.slice(i, i + SOURCE_BATCH_SIZE);
+        const groups = groupCandidates(batch);
+        await fetchOfficialSources(groups, sources);
+        collectFull(batch);
+        if (full.length >= ENOUGH_FULL_TRACKS) {
+            break;
+        }
+        await fetchThirdPartySources(groups, sources);
+        collectFull(batch);
+        if (full.length >= ENOUGH_FULL_TRACKS) {
+            break;
+        }
+        await fetchAggregatorSources(groups, sources);
+        collectFull(batch);
+        if (full.length >= ENOUGH_FULL_TRACKS) {
+            break;
+        }
+    }
     full.sort((a, b) => scoreInstrumental(b, origin) - scoreInstrumental(a, origin));
     return full
         .map((song) => {
@@ -2625,7 +2798,7 @@ async function fetchSheetDetail(sheetItem, page) {
 
 module.exports = {
     platform: PLATFORM,
-    version: '1.9.0',
+    version: '1.10.0',
     author: 'MusicFree',
     description:
         '完整版搜索：网易云 / QQ音乐 / 酷狗多源检索，只返回能整轨播放的歌曲，并可按歌名找出同一首歌的其他完整版本；唱卡拉OK 时还能找出伴奏与卡拉OK伴唱版本；专辑 / 歌手 / 歌单也是多源合并，网易云被风控挡住时仍有结果',
@@ -2682,9 +2855,10 @@ module.exports = {
         const errors = [];
         let enginesAlive = false;
 
-        for (const query of buildQueries(title, artist)) {
-            // 合并模式：跨源候选才有「换完整版」的价值
-            const result = await searchMulti(query, CANDIDATE_LIMIT, 0, true);
+        /**
+         * 把一轮检索的结果并进候选池。
+         */
+        const collect = (result) => {
             errors.push(...result.errors);
             if (result.songs.length) {
                 enginesAlive = true;
@@ -2694,6 +2868,22 @@ module.exports = {
                 const previous = collected.get(id);
                 collected.set(id, previous ? mergeSong(previous, song) : song);
             }
+        };
+
+        /**
+         * 几个检索词之间没有依赖，并发跑。
+         *
+         * 原来是一个跑完再跑下一个：墙钟时间等于所有检索词耗时之和。
+         * 并发之后就是最慢的那一个，通常能省掉一半以上。
+         */
+        const results = await Promise.all(
+            buildQueries(title, artist).map((query) =>
+                // 合并模式：跨源候选才有「换完整版」的价值
+                searchMulti(query, CANDIDATE_LIMIT, 0, true),
+            ),
+        );
+        for (const result of results) {
+            collect(result);
         }
 
         // 上面几轮仍没出现「同名且同歌手」时，再单独搜一次歌手名。
@@ -2703,15 +2893,7 @@ module.exports = {
         );
         if (!hasOrigin && artist) {
             const result = await searchMulti(artist, CANDIDATE_LIMIT, 0, true);
-            errors.push(...result.errors);
-            if (result.songs.length) {
-                enginesAlive = true;
-            }
-            for (const song of result.songs) {
-                const id = String(song.id);
-                const previous = collected.get(id);
-                collected.set(id, previous ? mergeSong(previous, song) : song);
-            }
+            collect(result);
         }
 
         if (!enginesAlive && errors.length) {
@@ -2849,6 +3031,9 @@ module.exports = {
         return {
             url: source.url,
             headers: sourceHeaders(parsed.source),
+            // 音源实际能播多久（秒）。回传上去，应用层能立刻判断
+            // 「这条其实只有 30 秒」，不用等浏览器把音频播出来量。
+            ...(playable > 0 ? {duration: playable} : {}),
         };
     },
 
