@@ -34,6 +34,9 @@
     /* 移动端底部 Tab 栏的高度（页面主体靠它留出空间） */
     --appMobileTabBarHeight: 56px;
 
+    /* 移动端播放条的高度（同样要参与页面主体的留白计算） */
+    --appMobileMusicBarHeight: 56px;
+
     font-size: 13px;
     color: var(--textColor);
 }
@@ -103,9 +106,12 @@ html .music-bar-container .music-info-container .open-detail {
  * 就一定压得住。
  */
 @media (max-width: 767px) {
-    /* 页面主体：给底部 Tab 栏让位 */
+    /* 页面主体：给底部播放条 + Tab 栏让位 */
     html .app-container {
-        padding-bottom: calc(var(--appMobileTabBarHeight) + env(safe-area-inset-bottom));
+        padding-bottom: calc(
+            var(--appMobileMusicBarHeight) + var(--appMobileTabBarHeight) +
+                env(safe-area-inset-bottom)
+        );
     }
 
     /* 页面里那个侧栏藏起来（抽屉里另有一份，见 MobileNav） */
@@ -149,7 +155,7 @@ html .music-bar-container .music-info-container .open-detail {
        （Tab 栏还带着 iPhone 的 home indicator 安全区）。 */
     html .music-detail--container {
         padding-bottom: calc(
-            var(--appMusicBarHeight) + var(--appMobileTabBarHeight) +
+            var(--appMobileMusicBarHeight) + var(--appMobileTabBarHeight) +
                 env(safe-area-inset-bottom)
         );
     }
@@ -160,9 +166,26 @@ html .music-bar-container .music-info-container .open-detail {
         padding-right: 0.75rem;
     }
 
-    /* 播放条：歌曲信息改成弹性宽度 */
+    /* 播放条：歌曲信息改成弹性宽度
+     *
+     * 移动端的播放条必须 `position: fixed`，不能留在文档流里。
+     *
+     * iPhone 上 `100vh` 是**最大视口**（整块屏幕 852），而 `position: fixed`
+     * 的 Tab 栏贴的是**可见视口**的底（783）。两者差 69px，
+     * 流里的播放条就整个掉到 Tab 栏底下——竖屏实测播放条完全看不见，
+     * 只在 Tab 栏上沿露出 1~2px 的进度条，「打开歌曲详情页」按钮自然也点不到。
+     *
+     * 改成固定定位后，播放条和 Tab 栏用的是**同一套参照系**（都是 fixed，
+     * 都贴可见视口），无论 Safari 的工具栏怎么伸缩都不会错位。
+     */
     html .music-bar-container {
-        height: 56px;
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: calc(var(--appMobileTabBarHeight) + env(safe-area-inset-bottom));
+        width: 100%;
+        height: var(--appMobileMusicBarHeight);
+        z-index: 4000;
 
         & .music-info-outer-container {
             width: auto;
@@ -242,9 +265,12 @@ html .music-bar-container .music-info-container .open-detail {
         }
     }
 
-    /* 侧滑面板：底部要避开 Tab 栏 */
+    /* 侧滑面板：底部要避开（固定定位的）播放条与 Tab 栏 */
     html .components--panel-base {
-        bottom: calc(var(--appMusicBarHeight) + var(--appMobileTabBarHeight));
+        bottom: calc(
+            var(--appMobileMusicBarHeight) + var(--appMobileTabBarHeight) +
+                env(safe-area-inset-bottom)
+        );
     }
 
     /**

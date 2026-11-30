@@ -1,6 +1,19 @@
 .app-container {
   width: 100vw;
   height: 100vh;
+
+  /**
+   * 动态视口高度（`dvh`）。
+   *
+   * `100vh` 是**最大视口**（整块屏幕），而 `position: fixed` 的元素
+   * （网页版移动端的底部 Tab 栏）贴的是**可见视口**的底。
+   * 两者对不上时，在流里的底部内容（播放条）会掉到固定元素底下被盖住——
+   * iPhone 竖屏实测就是这个现象：整条播放条消失，只在 Tab 栏边缘
+   * 露出一两像素的进度条。
+   *
+   * 桌面端（Electron）没有动态工具栏，`dvh` 与 `vh` 等值，没有副作用。
+   */
+  height: 100dvh;
   display: flex;
   flex-direction: column;
   overflow: hidden;
