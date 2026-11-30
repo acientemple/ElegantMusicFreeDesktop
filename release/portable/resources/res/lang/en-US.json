@@ -177,7 +177,8 @@
     "minimize": "Minimize",
     "minimode": "Minimode",
     "exit": "Exit",
-    "theme": "Theme"
+    "theme": "Theme",
+    "play_list_jump": "Jump to the start / end of the play list (click to toggle)"
   },
   "music_bar": {
     "open_music_detail_page": "Open Song Details",
