@@ -56,6 +56,8 @@ import {
     setVerifiedDuration,
     useVerifiedDurations,
 } from "@/renderer/core/music-duration";
+import { useSheetJumpTarget } from "@renderer/core/sheet-jump";
+import { useLocation } from "react-router-dom";
 
 
 interface IMusicListProps {
@@ -589,6 +591,47 @@ function _MusicList(props: IMusicListProps) {
         virtualController.scrollToIndex(Math.max(0, index - 2), "smooth");
         clearLocateTarget();
     }, [locateTarget?.nonce, displayList]);
+
+    /**
+     * 双击顶栏空白处：跳到列表的开头 / 结尾。
+     *
+     * 指令里带着下指令时的路由，只认当前路由上的这个列表 ——
+     * 同一页面上可能挂着多个列表，别都跟着跳。
+     *
+     * 两个序号把「只跳一次」卡住：
+     * - `mountedNonceRef` 是挂载时的指令序号，
+     *   用来挡住「下完指令又切走、切回来」的重复触发；
+     * - `handledNonceRef` 记着已经响应过的序号，
+     *   用来挡住列表内容变化（比如远端歌单又翻了一页）时的重复触发。
+     */
+    const jumpTarget = useSheetJumpTarget();
+    const location = useLocation();
+    const mountedNonceRef = useRef(jumpTarget.nonce);
+    const handledNonceRef = useRef(0);
+    useEffect(() => {
+        if (
+            !jumpTarget.nonce ||
+            jumpTarget.nonce <= mountedNonceRef.current ||
+            jumpTarget.nonce === handledNonceRef.current ||
+            jumpTarget.route !== location.pathname
+        ) {
+            return;
+        }
+        const rows = table.getRowModel().rows;
+        if (!rows.length) {
+            // 列表还没加载出来，等加载完再跳
+            return;
+        }
+        handledNonceRef.current = jumpTarget.nonce;
+        const index = jumpTarget.position === "head" ? 0 : rows.length - 1;
+        virtualController.scrollToIndex(index, "auto");
+    }, [
+        jumpTarget.nonce,
+        jumpTarget.position,
+        jumpTarget.route,
+        location.pathname,
+        displayList,
+    ]);
 
     useEffect(() => {
         const ctrlAHandler = (evt: Event) => {

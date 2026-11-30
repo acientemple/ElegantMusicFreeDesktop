@@ -1,7 +1,7 @@
 import SvgAsset from "../SvgAsset";
 import "./index.scss";
 import { showModal } from "../Modal";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useLocation } from "react-router-dom";
 import { useRef, useState } from "react";
 import HeaderNavigator from "./widgets/Navigator";
 import MusicDetail from "../MusicDetail";
@@ -14,19 +14,26 @@ import useAppConfig from "@/hooks/useAppConfig";
 import AppConfig from "@shared/app-config/renderer";
 import { appUtil, appWindowUtil } from "@shared/utils/renderer";
 import { musicDetailShownStore } from "@renderer/components/MusicDetail/store";
-import { getCurrentPanel, showPanel } from "@/renderer/components/Panel";
 import {
-    getNextPlayListJumpPosition,
-    requestPlayListJump,
-} from "@renderer/core/play-list-jump";
-import { isDragBeyondThreshold } from "@renderer/core/play-list-jump/pure";
+    getNextSheetJumpPosition,
+    requestSheetJump,
+} from "@renderer/core/sheet-jump";
+import {
+    isDoubleClick,
+    isDragBeyondThreshold,
+} from "@renderer/core/sheet-jump/pure";
 import { moveWindow } from "@shared/window-drag/renderer";
 
 /** 空白处：位移超过这个距离就算拖窗口，不算点击（px） */
 const BLANK_DRAG_THRESHOLD = 4;
+/** 两次点击间隔超过这个时长就不算双击（ms） */
+const DOUBLE_CLICK_INTERVAL = 500;
+/** 两次点击的位置差超过这个距离就不算双击（px） */
+const DOUBLE_CLICK_DISTANCE = 8;
 
 export default function AppHeader() {
     const navigate = useNavigate();
+    const location = useLocation();
     const inputRef = useRef<HTMLInputElement>();
     const [showSearchHistory, setShowSearchHistory] = useState(false);
     const isHistoryFocusRef = useRef(false);
@@ -54,6 +61,13 @@ export default function AppHeader() {
         dragging: boolean;
     } | null>(null);
 
+    /** 上一次点击的位置与时刻，用来判定双击 */
+    const lastClickRef = useRef<{
+        time: number;
+        x: number;
+        y: number;
+    } | null>(null);
+
     if (!showSearchHistory) {
         isHistoryFocusRef.current = false;
     }
@@ -72,17 +86,12 @@ export default function AppHeader() {
     }
 
     /**
-     * 在播放队列的开头与结尾之间切换。
+     * 跳到当前浏览的歌单的开头 / 结尾。
      *
-     * 队列面板没开着就顺手打开 —— 否则「定位到开头/结尾」无处可落。
+     * 指令里带上当前路由，只有这个路由上的歌曲列表才会响应。
      */
-    function jumpToPlayListEdge() {
-        requestPlayListJump(getNextPlayListJumpPosition());
-        if (getCurrentPanel().type !== "PlayList") {
-            showPanel("PlayList", {
-                coverHeader: musicDetailShownStore.getValue(),
-            });
-        }
+    function jumpToSheetEdge() {
+        requestSheetJump(location.pathname, getNextSheetJumpPosition());
     }
 
     function onBlankPointerDown(e: React.PointerEvent<HTMLDivElement>) {
@@ -141,7 +150,29 @@ export default function AppHeader() {
             // 刚才是在拖窗口，不算点击
             return;
         }
-        jumpToPlayListEdge();
+
+        /**
+         * 单击什么都不做，只有双击才跳转。
+         *
+         * 自己判定双击（时间间隔 + 位置）而不用浏览器的 dblclick：
+         * 空白处还兼着拖窗口的职责，浏览器自带的判定在拖动之后容易误触发。
+         */
+        const current = { time: Date.now(), x: e.screenX, y: e.screenY };
+        const prev = lastClickRef.current;
+        if (
+            prev &&
+            isDoubleClick(
+                prev,
+                current,
+                DOUBLE_CLICK_INTERVAL,
+                DOUBLE_CLICK_DISTANCE,
+            )
+        ) {
+            lastClickRef.current = null;
+            jumpToSheetEdge();
+            return;
+        }
+        lastClickRef.current = current;
     }
 
     /** 手势被中断（窗口失焦等）：只收尾，不触发跳转 */
@@ -212,12 +243,12 @@ export default function AppHeader() {
              * 搜索框右边的空白处。
              *
              * 以前这块是窗口拖动区的一部分（拖动区收不到鼠标事件），
-             * 现在改成点击目标：在播放队列的开头与结尾之间切换。
+             * 现在改成点击目标：双击在当前歌单的开头与结尾之间切换。
              * 拖动窗口改由这里自己实现（见上面的拖动会话）。
              */}
             <div
                 className="header-blank"
-                title={t("app_header.play_list_jump")}
+                title={t("app_header.sheet_jump")}
                 onPointerDown={onBlankPointerDown}
                 onPointerMove={onBlankPointerMove}
                 onPointerUp={onBlankPointerUp}

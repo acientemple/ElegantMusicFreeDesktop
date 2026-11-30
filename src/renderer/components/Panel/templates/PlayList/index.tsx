@@ -25,7 +25,6 @@ import {
 import { usePluginDisplayName } from "@shared/plugin-manager/renderer";
 import { useLocateMusicInSheet } from "@renderer/core/music-locate/use-locate-music-in-sheet";
 import { hidePanel } from "@/renderer/components/Panel";
-import { usePlayListJumpTarget } from "@renderer/core/play-list-jump";
 
 const estimateItemHeight = 2.6 * rem;
 const DRAG_TAG = "Playlist";
@@ -60,25 +59,10 @@ export default function PlayList(props: IProps) {
         fallbackRenderCount: 0,
     });
 
-    /**
-     * 跳到队列的开头 / 结尾。
-     *
-     * 指令由外部发起（顶栏搜索框右边的空白处点击），这里订阅后执行。
-     */
-    const jumpTarget = usePlayListJumpTarget();
-    /** 已经响应过的指令序号：队列长度变化时不要重复跳 */
-    const handledJumpNonceRef = useRef(0);
-
     useEffect(() => {
         virtualController.setScrollElement(scrollElementRef.current);
         const currentMusic = trackPlayer.currentMusic;
-        /**
-         * 已经有人下过跳转指令时，别再抢位置。
-         *
-         * 面板往往就是为了响应那次跳转才打开的，
-         * 这会儿又滚到「当前歌曲」会把用户要的起点顶掉。
-         */
-        if (currentMusic && !jumpTarget.nonce) {
+        if (currentMusic) {
             const queue = trackPlayer.musicQueue;
             const index = queue.findIndex((it) => isSameMedia(it, currentMusic));
             if (index > 4) {
@@ -96,29 +80,7 @@ export default function PlayList(props: IProps) {
         return () => {
             hotkeys.unbind("Ctrl+A", ctrlAHandler);
         };
-        // 只在挂载时执行一次，jumpTarget.nonce 取的是首次渲染的值
     }, []);
-
-    /**
-     * 执行跳转指令。
-     *
-     * 放在上面那个 effect 之后：先挂上滚动容器，再滚。
-     */
-    useEffect(() => {
-        if (
-            !jumpTarget.nonce ||
-            jumpTarget.nonce === handledJumpNonceRef.current
-        ) {
-            return;
-        }
-        handledJumpNonceRef.current = jumpTarget.nonce;
-        const index =
-            jumpTarget.position === "head"
-                ? 0
-                : Math.max(0, displayQueue.length - 1);
-        virtualController.scrollToIndex(index, "auto");
-        // virtualController 每次渲染都是新对象，不进依赖
-    }, [jumpTarget.nonce, jumpTarget.position, displayQueue.length]);
 
     /**
      * 队列里的右键菜单：多选时对多首，否则对当前这一首。
