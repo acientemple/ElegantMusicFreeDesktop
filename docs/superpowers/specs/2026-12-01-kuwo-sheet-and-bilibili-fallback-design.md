@@ -76,20 +76,25 @@ B 站候选三项都占优，于是永远轮不到网易云 / QQ / 酷狗的官�
 酷我 Web 站的 axios 拦截器会给 `/api/www` 与 `/api/v1` 开头的 URL
 注入一个 `Secret` 头。算法（来自站点的混淆代码，已还原）：
 
-1. GET 一次首页，服务端下发 cookie
-   `Hm_Iuvt_cdb524f42f23cer9b268564v7y735ewrq2324=<32 位随机串>`；
+1. 请求要带一个 cookie
+   `Hm_Iuvt_cdb524f42f23cer9b268564v7y735ewrq2324=<值>`；
 2. 拿 cookie 的**值**当明文、cookie 的**名**当盐，算出 `Secret`：
    - 盐的 charCode 连成一串数字，取其中 5 位当乘数 `r`，
      `ceil(盐长/2)` 当增量 `c`，`l = 2^31 - 1`；
    - 末尾附一段 8 位随机数 `d`，调度初值 `n = (r * n + c) % l`；
    - 明文逐字符 `charCode ^ floor(n / l * 255)`，每步更新 `n`；
    - 结果是每字符 2 位十六进制 + 8 位十六进制的随机后缀，共 72 位。
-3. 之后每个老网关请求都要带 `Secret` 头，**并且带上这个 cookie**
-   —— 服务端是照着 cookie 复算的，只给头不给 cookie 一样过不了
-   （返回 `{"success":false,"message":"The request is illegal!"}`）。
+3. 老网关的每个请求都要同时带上 `Secret` 头与这个 cookie。
 
-`Secret` 每次算出来都不一样（末尾有随机数），但只要 cookie 没变就都能验过，
-所以插件把 cookie 与 Secret 一起缓存 30 分钟。
+**cookie 的值不用去服务端取。** 服务端是照着请求里带的 cookie 复算 Secret
+再比对的，并没有记住自己下发过哪些 cookie —— 自己随机编一个值配算出来的
+Secret 一样能过（实测有效）。
+
+这一点不是洁癖，是刚需：服务端下发 cookie 的是**网站首页**，而酷我站点页的
+HTTPS 从境外节点连不通 —— 网页版部署在 Render 新加坡节点，实测
+`https://www.kuwo.cn/`（站点页）连接失败、而
+`https://www.kuwo.cn/api/**`（API）通。若插件依赖首页取 cookie，
+网页版上的酷我源必然不可用。自己编 cookie 就只依赖 API 域名，境内境外都能用。
 
 另外每个请求都要带一个一次性的 `reqId`（uuid v1 形如
 `bd7f5a00-ece2-11f1-bb11-0d4f3c5c733`）：服务端把它当回放令牌，
@@ -115,6 +120,16 @@ B 站候选三项都占优，于是永远轮不到网易云 / QQ / 酷狗的官�
 - `openapi` 上的 `musicInfo` 是坏的（带 `mid` 也 500），
   单曲详情得走老网关的 `/api/www/music/musicInfo`；
 - `openapi` 的部分字段是百分号编码的（歌名尤其明显），要解一次。
+
+#### 两套网关的分工
+
+| 网关 | 要不要 Secret | 覆盖的接口 |
+| --- | --- | --- |
+| `/api/www/**` | 要 | 歌单检索、歌单详情、单曲详情 |
+| `/openapi/v1/**` | 不要 | 取链、歌词 |
+
+新网关没有歌单相关接口（`searchPlayListBykeyWord` 返回 `total: "0"`，
+`playListInfo` 返回 `-404`），所以这两个必须走老网关。
 
 #### 插件能力
 

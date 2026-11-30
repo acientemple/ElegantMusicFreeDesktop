@@ -22,7 +22,8 @@
 
 - [x] 新建 `deploy/plugins/kuwo-music.js`
   - `computeSecret()`：还原酷我 Web 的 Secret 算法；
-  - `getAuth()`：取首页 cookie → 算 Secret → 缓存 30 分钟；
+  - `randomCookieValue()`：自己编鉴权 cookie —— 服务端只照 cookie 重算校验，
+    不必去首页取（站点页在境外连不通，API 才通）；
   - `generateReqId()`：uuid v1；
   - `requestWithSecret()` / `requestOpenApi()`：两套网关各一个；
   - `search()`：歌单检索（老网关）；
