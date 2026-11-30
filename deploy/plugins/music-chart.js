@@ -944,76 +944,55 @@ async function fetchKugouTracks(url, params) {
     return (data?.data?.info || []).map(toKgMusicItem).filter(Boolean);
 }
 
-/** 酷狗取流：hash 换直链 */
+/**
+ * 酷狗取流：hash 换直链。
+ *
+ * playInfo 这个接口对海外出口很挑：同一台机器上，网页服务端的代理转发能拿到
+ * 直链，插件自己用 axios 同一个 URL 却只拿到 `errcode=1002（操作太频繁）`。
+ * 头部怎么拼都可能踩到它的风控，所以这里把几种常见姿势都试一遍，
+ * 谁先返回 status=1 就用谁。
+ */
 async function fetchKugouSource(hash) {
-    const data = await getJson(
-        KG_PLAY_API,
-        { cmd: 'playInfo', hash: String(hash) },
-        { referer: 'https://www.kugou.com/' },
-        10000,
-    ).catch(() => null);
-    if (!data || Number(data.status) !== 1) {
-        return null;
-    }
-    const url = data.url || (Array.isArray(data.backup_url) ? data.backup_url[0] : '');
-    return url ? { url } : null;
-}
-
-/** 临时诊断：各种取流姿势各试一遍，看哪一种在海外出口能用 */
-async function probeKugouPlay(hash) {
     if (!hash) {
         return null;
     }
-    const out = [];
-    const base = {
-        'user-agent': USER_AGENT,
-        referer: 'https://www.kugou.com/',
-    };
+    const params = { cmd: 'playInfo', hash: String(hash) };
     const url = `${KG_PLAY_API}?cmd=playInfo&hash=${encodeURIComponent(String(hash))}`;
-    const variants = [
+    const referer = 'https://www.kugou.com/';
+    const attempts = [
         {
-            name: 'axios 基线',
+            name: 'axios 默认',
             run: () =>
                 axios.get(KG_PLAY_API, {
-                    params: { cmd: 'playInfo', hash: String(hash) },
-                    headers: base,
+                    params,
+                    headers: { 'user-agent': USER_AGENT, referer },
                     timeout: 10000,
                 }),
         },
         {
-            name: 'axios accept=*/*',
+            // 容器里若配了 HTTPS_PROXY，axios 会走代理，出口 IP 就不对了
+            name: 'axios 不走环境代理',
             run: () =>
                 axios.get(KG_PLAY_API, {
-                    params: { cmd: 'playInfo', hash: String(hash) },
-                    headers: { ...base, accept: '*/*' },
+                    params,
+                    headers: { 'user-agent': USER_AGENT, referer },
                     timeout: 10000,
+                    proxy: false,
                 }),
         },
         {
-            name: 'axios accept-encoding=gzip,deflate',
-            run: () =>
-                axios.get(KG_PLAY_API, {
-                    params: { cmd: 'playInfo', hash: String(hash) },
-                    headers: { ...base, 'accept-encoding': 'gzip, deflate' },
-                    timeout: 10000,
-                }),
-        },
-        {
-            name: 'axios 全 URL 字符串',
-            run: () => axios.get(url, { headers: base, timeout: 10000 }),
-        },
-        {
-            name: 'axios family=4',
-            run: () =>
-                axios.get(url, { headers: base, timeout: 10000, family: 4 }),
-        },
-        {
-            name: 'axios maxRedirects=0',
+            // 浏览器形状的请求头 + 显式 host，和网页服务端转发出去的形状一致
+            name: 'axios 浏览器形状',
             run: () =>
                 axios.get(url, {
-                    headers: base,
+                    headers: {
+                        accept: '*/*',
+                        'accept-encoding': 'gzip, deflate',
+                        'user-agent': USER_AGENT,
+                        referer,
+                        host: 'm.kugou.com',
+                    },
                     timeout: 10000,
-                    maxRedirects: 0,
                 }),
         },
         {
@@ -1022,46 +1001,34 @@ async function probeKugouPlay(hash) {
                 if (typeof fetch !== 'function') {
                     throw new Error('no global fetch');
                 }
-                const res = await fetch(url, { headers: base });
-                const text = await res.text();
-                return { __text: text, __status: res.status, __headers: res.headers };
+                const res = await fetch(url, {
+                    headers: { 'user-agent': USER_AGENT, referer },
+                });
+                return { data: await res.json() };
             },
         },
     ];
-    for (const v of variants) {
-        const t0 = Date.now();
+
+    for (const attempt of attempts) {
+        let data = null;
         try {
-            const res = await v.run();
-            const raw = res?.__text ?? res?.data ?? res;
-            let body = null;
-            try {
-                body = typeof raw === 'string' ? JSON.parse(raw) : raw;
-            } catch (e) {
-                body = { __unparsable: String(raw).slice(0, 120) };
-            }
-            out.push({
-                v: v.name,
-                ms: Date.now() - t0,
-                http: res?.__status ?? res?.status,
-                status: body?.status,
-                url: String(body?.url || '').slice(0, 55),
-                errcode: body?.errcode,
-                err: body?.error || body?.errmsg,
-                body: Object.keys(body || {})
-                    .filter((k) => !['authors', 'imgUrl'].includes(k))
-                    .slice(0, 40),
-            });
+            const res = await attempt.run();
+            data = res?.data ?? res;
         } catch (e) {
-            out.push({
-                v: v.name,
-                ms: Date.now() - t0,
-                err: String(e?.message || e).slice(0, 160),
-                code: e?.code,
-            });
+            continue;
+        }
+        if (!data || Number(data.status) !== 1) {
+            continue;
+        }
+        const playUrl =
+            data.url || (Array.isArray(data.backup_url) ? data.backup_url[0] : '');
+        if (playUrl) {
+            return { url: playUrl };
         }
     }
-    return out;
+    return null;
 }
+
 
 module.exports = {
     platform: PLATFORM,
@@ -1451,10 +1418,6 @@ module.exports = {
 
         // 酷狗兜底通道的曲目：网易云没有这首歌，直接走 QQ 音乐与 LRCLIB
         if (parsed.source === 'kg') {
-            const probe = await probeKugouPlay(parsed.nativeId);
-            if (probe) {
-                return { rawLrc: 'PROBE:' + JSON.stringify(probe), translation: '' };
-            }
             // 只用条目自带的信息反查，别拿 kg: 开头的 id 去问网易云
             const song = {
                 title: String(musicItem?.title || '').trim(),
