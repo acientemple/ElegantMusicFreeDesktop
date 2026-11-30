@@ -455,6 +455,22 @@ class TrackPlayer {
                 autoPlay: true,
             });
 
+            /**
+             * 插件能直接给出音源的真实时长时，**播放刚开始**就能判定
+             * 「拿到的其实是 30 秒试听」，立刻去找完整版。
+             *
+             * 以前只能等浏览器把音频播出来量：流式音源的时长先是 Infinity，
+             * 要等缓冲够了浏览器才估算出真实值 —— 那是播到第 7 秒左右的事。
+             * 现在检索在第 0 秒就发出去了，换完整版的时刻能提前好几秒。
+             *
+             * 不 await：检索要几秒，挡住播放体验太差。
+             * 先唱起来，拿到完整版再换 —— 与原来的策略一致。
+             */
+            const realDuration = mediaSource.duration;
+            if (realDuration && isPreviewItem(nextMusicItem.duration, realDuration)) {
+                this.checkPreviewClip(nextMusicItem, realDuration).catch(console.error);
+            }
+
             // extra information
             const musicInfo = await PluginManager.callPluginDelegateMethod(
                 {

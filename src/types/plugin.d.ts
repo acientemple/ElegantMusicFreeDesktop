@@ -11,6 +11,18 @@ declare namespace IPlugin {
     width?: number;
     /** 画面高度 */
     height?: number;
+    /**
+     * 音源的**真实**时长（秒）。
+     *
+     * 平台给的条目时长常常写的是整首歌的长度（4:35），实际给的音频只有
+     * 30 秒试听 —— 光看条目上的时长发现不了，得等音频播出来量才知道，
+     * 而流式音源要等浏览器缓冲够、估算出时长，那已经是播到第 7 秒了。
+     *
+     * 插件在取链那一刻往往就知道真实长度（各家接口都带体积与码率），
+     * 填上这个字段，应用层就能在播放开始的同时判定是不是试听片段，
+     * 立刻去找完整版，不用等播放过去。
+     */
+    duration?: number;
   }
 
   export interface ISearchResult<T extends IMedia.SupportMediaType> {

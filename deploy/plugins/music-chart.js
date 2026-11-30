@@ -113,6 +113,25 @@ const KG_ID_PREFIX = 'kg:';
 /** 被酷狗限流（errcode=1002）后，等多久再重试 */
 const KG_RETRY_DELAY = 1500;
 
+/**
+ * 由体积与码率算出音源的真实时长（秒）。
+ *
+ * 各平台的取链接口都会给出这两个数字，算出来的时长就是音频的实际长度 ——
+ * 而条目上写的时长常常是整首歌的长度（4:35），实际给的只有 30 秒试听。
+ *
+ * @param size 字节
+ * @param kbps 码率（**千比特/秒**）
+ *
+ * 注意码率单位两个平台不一样：网易云的 `br` 是比特/秒（128000），
+ * 酷狗的 `bitRate` 是千比特/秒（128）—— 传错单位会差出一千倍。
+ */
+function estimateDurationFromSize(size, kbps) {
+    if (!Number.isFinite(size) || !Number.isFinite(kbps) || size <= 0 || kbps <= 0) {
+        return 0;
+    }
+    return Math.round((size * 8) / (kbps * 1000));
+}
+
 const GLOBAL_CHART_KEYWORDS = [
     'Billboard',
     'Oricon',
@@ -1065,6 +1084,17 @@ async function fetchKugouSource(hash) {
     const pickUrl = (data) =>
         data?.url || (Array.isArray(data?.backup_url) ? data.backup_url[0] : '') || '';
 
+    /**
+     * playInfo 还会给出体积与码率，能算出音源的真实时长。
+     * 回传上去，应用层立刻就能判断「这条其实只有 30 秒试听」。
+     * 酷狗的 bitRate 是千比特/秒，直接就能用。
+     */
+    const pickDuration = (data) =>
+        estimateDurationFromSize(
+            Number(data?.fileSize || 0),
+            Number(data?.bitRate || 0),
+        );
+
     let rateLimited = false;
     for (const shape of shapes) {
         let data = null;
@@ -1089,7 +1119,11 @@ async function fetchKugouSource(hash) {
         }
         const playUrl = pickUrl(data);
         if (playUrl) {
-            return { url: playUrl };
+            const realDuration = pickDuration(data);
+            return {
+                url: playUrl,
+                ...(realDuration > 0 ? {duration: realDuration} : {}),
+            };
         }
         return null;
     }
@@ -1103,7 +1137,11 @@ async function fetchKugouSource(hash) {
             if (data && Number(data.status) === 1) {
                 const playUrl = pickUrl(data);
                 if (playUrl) {
-                    return { url: playUrl };
+                    const realDuration = pickDuration(data);
+                    return {
+                        url: playUrl,
+                        ...(realDuration > 0 ? {duration: realDuration} : {}),
+                    };
                 }
             }
         } catch (e) {
@@ -1116,7 +1154,11 @@ async function fetchKugouSource(hash) {
     if (viaProxy && Number(viaProxy.status) === 1) {
         const playUrl = pickUrl(viaProxy);
         if (playUrl) {
-            return { url: playUrl };
+            const realDuration = pickDuration(viaProxy);
+            return {
+                url: playUrl,
+                ...(realDuration > 0 ? {duration: realDuration} : {}),
+            };
         }
     }
     return null;
@@ -1158,7 +1200,7 @@ module.exports = {
     displayName: '网易音乐',
     description:
         '网易云音乐：排行榜、热门歌单分类浏览、专辑 / 歌手 / 歌单检索、在线播放与歌词；网易云检索被风控挡住时，专辑 / 歌手 / 歌单会自动退回酷狗，酷狗拿不到音源的曲目再按同名去 QQ 音乐取流',
-    version: '1.6.0',
+    version: '1.7.0',
     author: 'MusicFree',
     module: '榜单',
     defaultSearchType: 'music',
@@ -1485,6 +1527,9 @@ module.exports = {
                         'user-agent': USER_AGENT,
                         referer: 'https://www.kugou.com/',
                     },
+                    // 音源的真实时长（秒）。回传上去，应用层立刻就能判断
+                    // 「这条其实只有 30 秒试听」，不用等浏览器播出来才量。
+                    ...(source.duration > 0 ? {duration: source.duration} : {}),
                 };
             }
             // 酷狗那边是付费曲或 hash 失效，按同名歌去 QQ 音乐找一份能播的
@@ -1522,12 +1567,21 @@ module.exports = {
         if (!source?.url) {
             throw new Error('该歌曲暂无音源，可能需要登录或该歌曲为 VIP');
         }
+        // 网易云的这个接口会给出体积与码率，能算出音源的真实时长。
+        // 回传上去，应用层立刻就能判断「这条其实只有 30 秒试听」，
+        // 不用等浏览器把音频播出来量（那要等到第 7 秒左右）。
+        const realDuration = estimateDurationFromSize(
+            Number(source.size || 0),
+            // 网易云的 br 是比特/秒，换成千比特/秒
+            Number(source.br || 0) / 1000,
+        );
         return {
             url: toHttps(source.url),
             headers: {
                 'user-agent': USER_AGENT,
                 referer: 'https://music.163.com/',
             },
+            ...(realDuration > 0 ? {duration: realDuration} : {}),
         };
     },
 

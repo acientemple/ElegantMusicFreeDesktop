@@ -57,10 +57,11 @@ export default class PluginMethods implements IPlugin.IPluginInstanceMethods {
             return { url: musicItem?.qualities?.[quality]?.url ?? musicItem.url };
         }
         try {
-            const { url, headers } = (await this.plugin.instance.getMediaSource(
-                musicItem,
-                quality,
-            )) ?? { url: musicItem?.qualities?.[quality]?.url };
+            const source: IPlugin.IMediaSourceResult =
+                (await this.plugin.instance.getMediaSource(musicItem, quality)) ?? {
+                    url: musicItem?.qualities?.[quality]?.url,
+                };
+            const { url, headers, duration } = source;
             if (!url) {
                 throw new Error("NOT RETRY");
             }
@@ -68,6 +69,9 @@ export default class PluginMethods implements IPlugin.IPluginInstanceMethods {
                 url,
                 headers,
                 userAgent: headers?.["user-agent"],
+                // 插件算得出音源的真实时长就带上：应用层靠它判断
+                // 「这条其实只有 30 秒」，不用等音频播出来才量
+                ...(typeof duration === "number" && duration > 0 ? { duration } : {}),
             } as IPlugin.IMediaSourceResult;
 
             //   if (pluginCacheControl !== CacheControl.NoStore && !notUpdateCache) {
