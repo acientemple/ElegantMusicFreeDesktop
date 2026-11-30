@@ -1,7 +1,17 @@
 /**
- * 热门歌单 —— 网易云音乐聚合插件
+ * 热门歌单（历史平台）—— 网易云音乐兼容插件
  *
- * 覆盖 MusicFree「热门歌单」页：标签分组 / 歌单列表 / 歌单详情 / 在线播放 / 歌词 / 搜索 / 歌单导入
+ * 「热门歌单」与「音乐排行榜」查的是同一份网易云数据，
+ * 搜索页里并排出现两个网易云来源。现已把能力合并进「网易音乐」插件，
+ * 搜索页只留一个网易云来源。
+ *
+ * 但 platform 是数据键：老歌单里的歌曲记的是「热门歌单」，
+ * 插件一旦消失，这些条目就再也取不到音源。
+ * 所以这里保留一个**只负责播放**的兼容壳：
+ *
+ * - 不提供 search 方法 —— 因此不会出现在搜索页的任何标签里；
+ * - 只保留取链、取词、歌单 / 专辑详情与导入，保证历史条目照常能播。
+ *
  * 平台标识：热门歌单
  */
 
@@ -10,9 +20,7 @@ const axios = require('axios');
 const PLATFORM = '热门歌单';
 const API_HOST = 'https://music.163.com';
 
-const SHEET_PAGE_SIZE = 50;
 const TRACK_PAGE_SIZE = 50;
-const SEARCH_PAGE_SIZE = 30;
 
 const USER_AGENT =
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
@@ -33,57 +41,6 @@ const QUALITY_BITRATE = {
 };
 
 const QUALITY_ORDER = ['low', 'standard', 'high', 'super'];
-
-const SEARCH_TYPE = {
-    music: 1,
-    album: 10,
-    artist: 100,
-    sheet: 1000,
-    // 网易云没有开放歌词检索接口，退化为歌曲检索，
-    // 选中后由 getLyric 按歌曲 id 取回歌词
-    lyric: 1,
-};
-
-// 歌单分类，分组与分类名取自 music.163.com/discover/playlist 的官方分类栏，
-// 全部为实测有效、且各自返回独立结果的分类名
-const TAG_GROUPS = [
-    {
-        title: '语种',
-        data: ['华语', '欧美', '日韩', '日语', '韩语', '粤语'],
-    },
-    {
-        title: '风格',
-        data: [
-            '流行', '摇滚', '民谣', '电子', '轻音乐', '古典', '乡村',
-            '说唱', '爵士', '金属', '朋克', '拉丁',
-        ],
-    },
-    {
-        title: '场景',
-        data: [
-            '夜晚', '学习', '工作', '午休', '下午茶', '地铁',
-            '驾车', '散步', '旅行', '酒吧', '运动',
-        ],
-    },
-    {
-        title: '情感',
-        data: ['伤感', '快乐', '孤独', '思念', '治愈', '安静'],
-    },
-    {
-        title: '主题',
-        data: ['经典', '影视原声', '游戏', 'ACG', '儿童'],
-    },
-];
-
-// 网易云没有「日韩」这个分类，接口只认单个官方分类名，
-// 多值（如 cat=日语,韩语）会被当成无效分类返回无关结果，
-// 因此这里合并「日语」「韩语」两个官方分类自行实现
-const COMPOSITE_TAGS = {
-    日韩: ['日语', '韩语'],
-};
-
-const PINNED_TAGS = ['华语', '流行', '摇滚', '民谣', '电子'];
-
 
 /* ---------------------------- 跨源歌词兜底 ---------------------------- */
 
@@ -378,105 +335,6 @@ async function request(path, params) {
     return response.data;
 }
 
-// 多个搜索引擎互为备份：网易云对单个接口的风控是独立的，
-// 一个被拦（405 操作频繁 / -462）时其余的仍然能返回结果。
-// search/get 与 cloudsearch/pc 实测稳定，search/pc 与 search/get/web 波动大，只作兜底。
-const SEARCH_ENGINES = [
-    { name: 'search/get', path: '/api/search/get' },
-    { name: 'cloudsearch/pc', path: '/api/cloudsearch/pc' },
-];
-
-const FALLBACK_SEARCH_ENGINES = [
-    { name: 'search/pc', path: '/api/search/pc' },
-    { name: 'search/get/web', path: '/api/search/get/web' },
-];
-
-async function searchByEngine(engine, query, type, limit, offset) {
-    try {
-        const params = { s: query, type, offset, limit };
-        if (engine.path === '/api/search/get/web') {
-            params.csrf_token = '';
-            params.total = true;
-        }
-        const data = await request(engine.path, params);
-        const result = data?.result;
-        if (!result) {
-            return {
-                ok: false,
-                engine: engine.name,
-                message: data?.msg || `code=${data?.code}`,
-            };
-        }
-        return { ok: true, engine: engine.name, result };
-    } catch (e) {
-        return { ok: false, engine: engine.name, message: e?.message || String(e) };
-    }
-}
-
-// 合并多引擎结果：同 id 只留一条，计数取最大值
-function mergeSearchResult(target, source) {
-    Object.keys(source || {}).forEach((key) => {
-        const value = source[key];
-        if (Array.isArray(value)) {
-            const seen = new Set((target[key] || []).map((item) => String(item?.id)));
-            const merged = (target[key] || []).slice();
-            value.forEach((item) => {
-                const id = String(item?.id);
-                if (!seen.has(id)) {
-                    seen.add(id);
-                    merged.push(item);
-                }
-            });
-            target[key] = merged;
-        } else if (typeof value === 'number') {
-            target[key] = Math.max(target[key] || 0, value);
-        } else if (target[key] === undefined) {
-            target[key] = value;
-        }
-    });
-    return target;
-}
-
-async function searchMulti(query, type, limit, offset) {
-    const merged = {};
-    const errors = [];
-    let primaryOk = 0;
-
-    const primary = await Promise.all(
-        SEARCH_ENGINES.map((engine) =>
-            searchByEngine(engine, query, type, limit, offset),
-        ),
-    );
-    for (const item of primary) {
-        if (!item.ok) {
-            errors.push(`${item.engine}: ${item.message}`);
-            continue;
-        }
-        primaryOk += 1;
-        mergeSearchResult(merged, item.result);
-    }
-
-    if (!primaryOk) {
-        const fallback = await Promise.all(
-            FALLBACK_SEARCH_ENGINES.map((engine) =>
-                searchByEngine(engine, query, type, limit, offset),
-            ),
-        );
-        for (const item of fallback) {
-            if (!item.ok) {
-                errors.push(`${item.engine}: ${item.message}`);
-                continue;
-            }
-            mergeSearchResult(merged, item.result);
-        }
-    }
-
-    return {
-        result: merged,
-        errors,
-        allFailed: !primaryOk && errors.length > 0,
-    };
-}
 
 function pickArtistName(song) {
     const artists = song.ar || song.artists || [];
@@ -566,48 +424,6 @@ async function fetchPlaylistDetail(id) {
     return pickPlaylist(detail);
 }
 
-// 合并分类：接口不支持多分类查询，只能分别取各官方分类再交错合并
-async function fetchCompositeSheets(cats, page) {
-    const current = Math.max(1, Number(page) || 1);
-    const perCatLimit = Math.ceil(SHEET_PAGE_SIZE / cats.length);
-    const offset = (current - 1) * perCatLimit;
-    const results = await Promise.all(
-        cats.map((cat) =>
-            request('/api/playlist/list', {
-                order: 'hot',
-                limit: perCatLimit,
-                offset,
-                cat,
-            }),
-        ),
-    );
-    const lists = results.map((result) => result?.playlists || []);
-    const merged = [];
-    const seen = new Set();
-    const longest = Math.max(...lists.map((list) => list.length));
-    for (let i = 0; i < longest; i++) {
-        for (const list of lists) {
-            const playlist = list[i];
-            if (!playlist?.id) {
-                continue;
-            }
-            const id = String(playlist.id);
-            if (seen.has(id)) {
-                continue;
-            }
-            seen.add(id);
-            merged.push(playlist);
-        }
-    }
-    const isEnd = results.every((result, index) => {
-        const total = Number(result?.total) || 0;
-        return lists[index].length === 0 || offset + lists[index].length >= total;
-    });
-    return {
-        data: merged.map(toSheetItem).filter(Boolean),
-        isEnd,
-    };
-}
 
 function extractSongId(input) {
     const text = String(input || '').trim();
@@ -651,12 +467,13 @@ module.exports = {
     platform: PLATFORM,
     // platform 是数据键，改名会让历史条目对不上；界面显示用这个名字
     displayName: '网易热门',
-    version: '1.2.0',
+    version: '1.3.0',
     author: 'MusicFree',
-    description: '网易云音乐热门歌单：标签分类浏览、完整歌单曲目、在线播放与歌词',
+    description:
+        '「热门歌单」是历史平台标识，检索能力已并入「网易音乐」插件；这里只保留播放与歌词，保证老歌单里的条目照常能播',
     cacheControl: 'no-cache',
-    // lyric 走歌曲检索（SEARCH_TYPE.lyric = 1），选中后由 getLyric 取回歌词
-    supportedSearchType: ['music', 'album', 'artist', 'sheet', 'lyric'],
+    // 不提供 search 方法，因此不会出现在搜索页的任何标签里
+    supportedSearchType: [],
     // 关联歌词时一并存下歌名与歌手，网易云没有歌词时能据此去别的平台找
     primaryKey: ['title', 'artist'],
     hints: {
@@ -682,40 +499,6 @@ module.exports = {
         },
     ],
 
-    async getRecommendSheetTags() {
-        return {
-            pinned: PINNED_TAGS.map((title) => ({ id: title, title })),
-            data: TAG_GROUPS.map((group) => ({
-                title: group.title,
-                data: group.data.map((title) => ({ id: title, title })),
-            })),
-        };
-    },
-
-    async getRecommendSheetsByTag(tag, page) {
-        const current = Math.max(1, Number(page) || 1);
-        const cat = String(tag?.id || '').trim();
-        const composite = COMPOSITE_TAGS[cat];
-        if (composite) {
-            return fetchCompositeSheets(composite, current);
-        }
-        const offset = (current - 1) * SHEET_PAGE_SIZE;
-        const params = {
-            order: 'hot',
-            limit: SHEET_PAGE_SIZE,
-            offset,
-        };
-        if (cat) {
-            params.cat = cat;
-        }
-        const data = await request('/api/playlist/list', params);
-        const playlists = data?.playlists || [];
-        const total = Number(data?.total) || 0;
-        return {
-            data: playlists.map(toSheetItem).filter(Boolean),
-            isEnd: playlists.length === 0 || offset + playlists.length >= total,
-        };
-    },
 
     async getMusicSheetInfo(sheetItem, page) {
         const id = sheetItem?.id;
@@ -847,54 +630,5 @@ module.exports = {
             return { rawLrc, translation };
         }
         return { rawLrc: NO_LYRIC_LRC, translation: '' };
-    },
-
-    async search(query, page, type) {
-        const searchType = SEARCH_TYPE[type] ?? SEARCH_TYPE.music;
-        const current = Math.max(1, Number(page) || 1);
-        const offset = (current - 1) * SEARCH_PAGE_SIZE;
-
-        const { result, errors, allFailed } = await searchMulti(
-            String(query ?? ''),
-            searchType,
-            SEARCH_PAGE_SIZE,
-            offset,
-        );
-        if (allFailed) {
-            throw new Error(`搜索接口暂时不可用：${errors.join('; ')}`);
-        }
-
-        let raw = [];
-        let total = 0;
-
-        if (searchType === 1) {
-            raw = result.songs || [];
-            total = result.songCount || 0;
-        } else if (searchType === 10) {
-            raw = result.albums || [];
-            total = result.albumCount || 0;
-        } else if (searchType === 100) {
-            raw = result.artists || [];
-            total = result.artistCount || 0;
-        } else {
-            raw = result.playlists || [];
-            total = result.playlistCount || 0;
-        }
-
-        let items = [];
-        if (type === 'album') {
-            items = raw.map(toAlbumItem).filter(Boolean);
-        } else if (type === 'artist') {
-            items = raw.map(toArtistItem).filter(Boolean);
-        } else if (type === 'sheet') {
-            items = raw.map(toSheetItem).filter(Boolean);
-        } else {
-            items = raw.map(toMusicItem).filter(Boolean);
-        }
-
-        return {
-            data: items,
-            isEnd: items.length === 0 || offset + items.length >= total,
-        };
     },
 };

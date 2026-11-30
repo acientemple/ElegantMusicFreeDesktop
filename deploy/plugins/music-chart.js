@@ -45,6 +45,53 @@ const SEARCH_TYPE = {
 
 const OFFICIAL_CHART_IDS = ['19723756', '3779629', '2884035', '3778678'];
 
+/**
+ * 歌单分类，分组与分类名取自 music.163.com/discover/playlist 的官方分类栏，
+ * 全部为实测有效、且各自返回独立结果的分类名。
+ *
+ * 这块能力原先在另一个插件（网易热门）里，与本插件查的是同一份网易云数据，
+ * 合并过来之后搜索页只留一个网易云来源。
+ */
+const SHEET_PAGE_SIZE = 50;
+
+const TAG_GROUPS = [
+    {
+        title: '语种',
+        data: ['华语', '欧美', '日韩', '日语', '韩语', '粤语'],
+    },
+    {
+        title: '风格',
+        data: [
+            '流行', '摇滚', '民谣', '电子', '轻音乐', '古典', '乡村',
+            '说唱', '爵士', '金属', '朋克', '拉丁',
+        ],
+    },
+    {
+        title: '场景',
+        data: [
+            '夜晚', '学习', '工作', '午休', '下午茶', '地铁',
+            '驾车', '散步', '旅行', '酒吧', '运动',
+        ],
+    },
+    {
+        title: '情感',
+        data: ['伤感', '快乐', '孤独', '思念', '治愈', '安静'],
+    },
+    {
+        title: '主题',
+        data: ['经典', '影视原声', '游戏', 'ACG', '儿童'],
+    },
+];
+
+// 网易云没有「日韩」这个分类，接口只认单个官方分类名，
+// 多值（如 cat=日语,韩语）会被当成无效分类返回无关结果，
+// 因此这里合并「日语」「韩语」两个官方分类自行实现
+const COMPOSITE_TAGS = {
+    日韩: ['日语', '韩语'],
+};
+
+const PINNED_TAGS = ['华语', '流行', '摇滚', '民谣', '电子'];
+
 const GLOBAL_CHART_KEYWORDS = [
     'Billboard',
     'Oricon',
@@ -521,12 +568,16 @@ function toArtistItem(artist) {
     if (!artist || !artist.id) {
         return null;
     }
+    const avatar = toHttps(artist.picUrl || artist.img1v1Url || '');
     return {
         id: String(artist.id),
         platform: PLATFORM,
+        // 歌手卡片读的是 name / avatar，老字段 title / artwork 也一并给上
+        name: artist.name || '',
+        avatar,
         title: artist.name || '',
         artist: (artist.alias || []).join(' / ') || artist.name || '',
-        artwork: toHttps(artist.picUrl || artist.img1v1Url || ''),
+        artwork: avatar,
         worksNum: artist.musicSize ?? 0,
     };
 }
@@ -542,6 +593,49 @@ function pickPlaylist(detail) {
 async function fetchPlaylistDetail(id) {
     const detail = await request('/api/playlist/detail', { id: String(id) });
     return pickPlaylist(detail);
+}
+
+// 合并分类：接口不支持多分类查询，只能分别取各官方分类再交错合并
+async function fetchCompositeSheets(cats, page) {
+    const current = Math.max(1, Number(page) || 1);
+    const perCatLimit = Math.ceil(SHEET_PAGE_SIZE / cats.length);
+    const offset = (current - 1) * perCatLimit;
+    const results = await Promise.all(
+        cats.map((cat) =>
+            request('/api/playlist/list', {
+                order: 'hot',
+                limit: perCatLimit,
+                offset,
+                cat,
+            }),
+        ),
+    );
+    const lists = results.map((result) => result?.playlists || []);
+    const merged = [];
+    const seen = new Set();
+    const longest = Math.max(...lists.map((list) => list.length));
+    for (let i = 0; i < longest; i++) {
+        for (const list of lists) {
+            const playlist = list[i];
+            if (!playlist?.id) {
+                continue;
+            }
+            const id = String(playlist.id);
+            if (seen.has(id)) {
+                continue;
+            }
+            seen.add(id);
+            merged.push(playlist);
+        }
+    }
+    const isEnd = results.every((result, index) => {
+        const total = Number(result?.total) || 0;
+        return lists[index].length === 0 || offset + lists[index].length >= total;
+    });
+    return {
+        data: merged.map(toSheetItem).filter(Boolean),
+        isEnd,
+    };
 }
 
 function paginate(list, page, pageSize) {
@@ -595,7 +689,9 @@ module.exports = {
     platform: PLATFORM,
     // platform 是数据键，改名会让历史条目对不上；界面显示用这个名字
     displayName: '网易音乐',
-    version: '1.2.0',
+    description:
+        '网易云音乐：排行榜、热门歌单分类浏览、专辑 / 歌手 / 歌单检索、在线播放与歌词',
+    version: '1.3.0',
     author: 'MusicFree',
     module: '榜单',
     defaultSearchType: 'music',
@@ -625,6 +721,43 @@ module.exports = {
             hint: 'low / standard / high / super，默认为 super',
         },
     ],
+
+    /** 热门歌单页的分类标签 */
+    async getRecommendSheetTags() {
+        return {
+            pinned: PINNED_TAGS.map((title) => ({ id: title, title })),
+            data: TAG_GROUPS.map((group) => ({
+                title: group.title,
+                data: group.data.map((title) => ({ id: title, title })),
+            })),
+        };
+    },
+
+    /** 按分类取热门歌单 */
+    async getRecommendSheetsByTag(tag, page) {
+        const current = Math.max(1, Number(page) || 1);
+        const cat = String(tag?.id || '').trim();
+        const composite = COMPOSITE_TAGS[cat];
+        if (composite) {
+            return fetchCompositeSheets(composite, current);
+        }
+        const offset = (current - 1) * SHEET_PAGE_SIZE;
+        const params = {
+            order: 'hot',
+            limit: SHEET_PAGE_SIZE,
+            offset,
+        };
+        if (cat) {
+            params.cat = cat;
+        }
+        const data = await request('/api/playlist/list', params);
+        const playlists = data?.playlists || [];
+        const total = Number(data?.total) || 0;
+        return {
+            data: playlists.map(toSheetItem).filter(Boolean),
+            isEnd: playlists.length === 0 || offset + playlists.length >= total,
+        };
+    },
 
     async getTopLists() {
         const data = await request('/api/toplist');
