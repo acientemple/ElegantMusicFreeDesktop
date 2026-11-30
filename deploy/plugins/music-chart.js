@@ -965,47 +965,66 @@ async function probeKugouPlay(hash) {
         return null;
     }
     const out = [];
+    const base = {
+        'user-agent': USER_AGENT,
+        referer: 'https://www.kugou.com/',
+    };
+    const url = `${KG_PLAY_API}?cmd=playInfo&hash=${encodeURIComponent(String(hash))}`;
     const variants = [
         {
-            name: 'axios+referer',
+            name: 'axios 基线',
             run: () =>
                 axios.get(KG_PLAY_API, {
                     params: { cmd: 'playInfo', hash: String(hash) },
-                    headers: { 'user-agent': USER_AGENT, referer: 'https://www.kugou.com/' },
+                    headers: base,
                     timeout: 10000,
                 }),
         },
         {
-            name: 'axios 无 referer',
+            name: 'axios accept=*/*',
             run: () =>
                 axios.get(KG_PLAY_API, {
                     params: { cmd: 'playInfo', hash: String(hash) },
-                    headers: { 'user-agent': USER_AGENT },
+                    headers: { ...base, accept: '*/*' },
                     timeout: 10000,
                 }),
         },
         {
-            name: 'axios responseType=text',
+            name: 'axios accept-encoding=gzip,deflate',
             run: () =>
                 axios.get(KG_PLAY_API, {
                     params: { cmd: 'playInfo', hash: String(hash) },
-                    headers: { 'user-agent': USER_AGENT, referer: 'https://www.kugou.com/' },
-                    responseType: 'text',
+                    headers: { ...base, 'accept-encoding': 'gzip, deflate' },
                     timeout: 10000,
+                }),
+        },
+        {
+            name: 'axios 全 URL 字符串',
+            run: () => axios.get(url, { headers: base, timeout: 10000 }),
+        },
+        {
+            name: 'axios family=4',
+            run: () =>
+                axios.get(url, { headers: base, timeout: 10000, family: 4 }),
+        },
+        {
+            name: 'axios maxRedirects=0',
+            run: () =>
+                axios.get(url, {
+                    headers: base,
+                    timeout: 10000,
+                    maxRedirects: 0,
                 }),
         },
         {
             name: '原生 fetch',
-            run: () => {
+            run: async () => {
                 if (typeof fetch !== 'function') {
-                    return Promise.reject(new Error('no global fetch'));
+                    throw new Error('no global fetch');
                 }
-                return fetch(
-                    `${KG_PLAY_API}?cmd=playInfo&hash=${encodeURIComponent(String(hash))}`,
-                    {
-                        headers: { 'user-agent': USER_AGENT, referer: 'https://www.kugou.com/' },
-                    },
-                );
+                const res = await fetch(url, { headers: base });
+                const text = await res.text();
+                return { __text: text, __status: res.status, __headers: res.headers };
             },
         },
     ];
@@ -1013,17 +1032,25 @@ async function probeKugouPlay(hash) {
         const t0 = Date.now();
         try {
             const res = await v.run();
-            const data = res?.data ?? res;
-            let status = null;
-            let url = '';
+            const raw = res?.__text ?? res?.data ?? res;
+            let body = null;
             try {
-                const parsed = typeof data === 'string' ? JSON.parse(data) : data;
-                status = parsed?.status;
-                url = String(parsed?.url || '').slice(0, 60);
+                body = typeof raw === 'string' ? JSON.parse(raw) : raw;
             } catch (e) {
-                status = 'unparsable:' + String(data).slice(0, 60);
+                body = { __unparsable: String(raw).slice(0, 120) };
             }
-            out.push({ v: v.name, ms: Date.now() - t0, status, url });
+            out.push({
+                v: v.name,
+                ms: Date.now() - t0,
+                http: res?.__status ?? res?.status,
+                status: body?.status,
+                url: String(body?.url || '').slice(0, 55),
+                errcode: body?.errcode,
+                err: body?.error || body?.errmsg,
+                body: Object.keys(body || {})
+                    .filter((k) => !['authors', 'imgUrl'].includes(k))
+                    .slice(0, 40),
+            });
         } catch (e) {
             out.push({
                 v: v.name,
