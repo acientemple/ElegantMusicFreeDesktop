@@ -34,14 +34,28 @@ const SONG_INFO_API = 'https://mobileservice.kugou.com/api/v3/song/info';
 const PLAY_INFO_API = 'https://m.kugou.com/app/i/getSongInfo.php';
 const SEARCH_API = 'https://songsearch.kugou.com/song_search_v2';
 const ALBUM_SEARCH_API = 'https://mobileservice.kugou.com/api/v3/search/album';
+const ALBUM_SONG_API = 'https://mobileservice.kugou.com/api/v3/album/song';
 const SINGER_SEARCH_API = 'https://mobileservice.kugou.com/api/v3/search/singer';
 const SINGER_INFO_API = 'https://mobileservice.kugou.com/api/v3/singer/info';
+const SINGER_SONG_API = 'https://mobileservice.kugou.com/api/v3/singer/song';
+const SPECIAL_SEARCH_API = 'https://mobileservice.kugou.com/api/v3/search/special';
+const SPECIAL_SONG_API = 'https://mobileservice.kugou.com/api/v5/special/song';
 const LYRIC_SEARCH_API = 'https://krcs.kugou.com/search';
 const LYRIC_DOWNLOAD_API = 'https://lyrics.kugou.com/download';
 const QQ_SEARCH_API = 'https://c.y.qq.com/soso/fcgi-bin/client_search_cp';
 const QQ_LYRIC_API = 'https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg';
 const QQ_LINK_API = 'https://api.vkeys.cn/music/tencent/song/link';
 const LRCLIB_API = 'https://lrclib.net/api/get';
+
+/** 伴奏版标题里常见的标记 */
+const INSTRUMENTAL_MARKER =
+    /伴奏|纯音乐|纯歌|纯钢琴|钢琴伴奏|人声伴奏|instrumental|karaoke|卡拉\s*ok|卡啦\s*ok|伴唱|消音|消声|ktv|backing|no\s+vocals|人声消除/i;
+
+/**
+ * 卡拉OK伴唱标记：人声被分离出来当引导声。伴奏 / 纯音乐 / 消音 这些是
+ * 「人声被整个拿掉」的纯器乐，一样能拿来唱，但不是伴唱轨，标签上要区分开
+ */
+const KARAOKE_MARKER = /karaoke|卡拉\s*ok|卡啦\s*ok|伴唱|K歌/i;
 
 const RANK_PAGE_SIZE = 50;
 const SEARCH_PAGE_SIZE = 30;
@@ -196,14 +210,66 @@ function toArtistItem(item, profile) {
     if (!item || !item.singerid) {
         return null;
     }
+    const avatar =
+        toImage(item.avatar || item.headurl) || (profile && profile.avatar) || '';
     return {
         id: String(item.singerid),
         platform: PLATFORM,
+        // 歌手卡片读的是 name / avatar，老字段 title / artwork 也一并给上
+        name: item.singername || '',
+        avatar,
         title: item.singername || '',
         artist: item.singername || '',
-        artwork: toImage(item.avatar || item.headurl) || (profile && profile.avatar) || '',
+        artwork: avatar,
         description: profile && profile.description,
         worksNum: (profile && profile.worksNum) || 0,
+    };
+}
+
+/** 歌单（special）条目 */
+function toSpecialSheetItem(item) {
+    if (!item || !item.specialid) {
+        return null;
+    }
+    return {
+        id: String(item.specialid),
+        platform: PLATFORM,
+        title: item.nickname || item.specialname || '',
+        artist: item.singername || '',
+        artwork: toImage(item.imgurl),
+        description: String(item.intro || '').trim(),
+        worksNum: Number(item.songcount) || 0,
+        playCount: Number(item.playcount) || Number(item.collectcount) || 0,
+        createAt: item.publishtime
+            ? Date.parse(String(item.publishtime).replace(/-/g, '/'))
+            : undefined,
+    };
+}
+
+/**
+ * 专辑 / 歌手 / 歌单详情里的歌曲结构。
+ *
+ * 与榜单接口的字段名不同：这里只有 `filename`（"歌手 - 歌名"），
+ * 没有 songname 与 authors，要自己拆。
+ */
+function toMusicItemFromDetail(item) {
+    if (!item || !item.hash) {
+        return null;
+    }
+    const filename = String(item.filename || '');
+    const parts = filename.split(' - ');
+    const artist = parts.length > 1 ? parts[0].trim() : '';
+    const title = parts.length > 1
+        ? parts.slice(1).join(' - ').trim()
+        : filename.trim();
+    return {
+        id: String(item.hash),
+        platform: PLATFORM,
+        title: title || item.songname || '未知歌曲',
+        artist: artist || item.singername || '未知歌手',
+        album: item.album_name || item.albumname || '',
+        artwork: toImage(item.imgurl || item.album_img),
+        duration: Math.round(Number(item.duration) || 0),
     };
 }
 
@@ -600,9 +666,54 @@ async function mapWithLimit(items, limit, worker) {
     return results;
 }
 
+/** 去掉标题里的伴奏修饰，剩下的才是原曲名 */
+function stripInstrumentalTags(text) {
+    return String(text || '')
+        // 括号里带伴奏标记的，整段去掉
+        .replace(/[（(【\[《][^）)】\]》]*[）)】\]》]/g, (part) =>
+            INSTRUMENTAL_MARKER.test(part) ? '' : part,
+        )
+        // 裸露的标记词
+        .replace(INSTRUMENTAL_MARKER, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+/**
+ * 候选伴奏版跟目标有多像：
+ * 歌名一致 100，包含关系 60，无关 0；歌手也一致再加 20
+ */
+function instrumentalTitleScore(
+    originalTitle,
+    candidateTitle,
+    originalArtist,
+    candidateArtist,
+) {
+    const target = stripInstrumentalTags(originalTitle).toLowerCase();
+    const candidate = stripInstrumentalTags(candidateTitle).toLowerCase();
+    if (!target || !candidate) {
+        return 0;
+    }
+    let score = 0;
+    if (target === candidate) {
+        score = 100;
+    } else if (candidate.includes(target) || target.includes(candidate)) {
+        score = 60;
+    }
+    if (!score) {
+        return 0;
+    }
+    const targetArtist = String(originalArtist || '').trim();
+    const candidateArtistName = String(candidateArtist || '').trim();
+    if (targetArtist && candidateArtistName && targetArtist === candidateArtistName) {
+        // 原唱的伴奏最贴，时长轴才对得上
+        score += 20;
+    }
+    return score;
+}
+
 /** 歌名匹配度：3=一致，1=候选以原歌名开头，0=无关 */
-function titleMatchLevel(originTitle, candidateTitle) {
-    const origin = lyricLooseKey(originTitle);
+function titleMatchLevel(originTitle, candidateTitle) {    const origin = lyricLooseKey(originTitle);
     const candidate = lyricLooseKey(candidateTitle);
     if (!origin || !candidate) {
         return 0;
@@ -697,6 +808,43 @@ function buildAlternativeQueries(title, artist) {
     return queries.filter((query, index) => query && queries.indexOf(query) === index);
 }
 
+/**
+ * 伴奏候选的检索词。
+ * 除了「伴奏」，卡拉OK / 伴唱 / 消音 这些词搜出来的才是真正能分开唱的版本
+ */
+function buildInstrumentalQueries(title, artist) {
+    const base = String(title || '').trim();
+    if (!base) {
+        return [];
+    }
+    const suffixes = ['伴奏', '卡啦OK', 'karaoke', '伴唱', '纯音乐', 'instrumental'];
+    const queries = suffixes.map((suffix) => `${base} ${suffix}`);
+    // 原唱歌手自己发的伴奏最合用，单独再搜一次
+    if (
+        artist &&
+        !base.toLowerCase().includes(String(artist).toLowerCase())
+    ) {
+        queries.push(`${base} ${artist} 伴奏`);
+    }
+    return queries.filter(
+        (query, index) => query && queries.indexOf(query) === index,
+    );
+}
+
+/** 酷狗的 MV 标记：有 MvHash / MvType 就说明这首歌配了 MV */
+function hasMvResource(song) {
+    if (!song) {
+        return false;
+    }
+    if (String(song.MvHash || '').trim()) {
+        return true;
+    }
+    if (String(song.vvid || '').trim()) {
+        return true;
+    }
+    return Number(song.MvType || 0) > 0;
+}
+
 /** 检索歌曲，返回酷狗搜索接口的原始条目 */
 async function searchSongs(keyword, limit) {
     const data = await getJson(SEARCH_API, {
@@ -788,14 +936,15 @@ async function pickFullTracks(candidates, origin) {
 /* ---------------------------- 插件 ---------------------------- */
 
 module.exports = {
-    version: '1.2.0',
+    version: '1.5.0',
     module: '榜单',
     platform: PLATFORM,
     author: '',
-    description: '酷狗音乐榜单、搜索与完整版搜索',
+    description:
+        '酷狗音乐榜单、搜索与完整版搜索，唱卡拉OK 时能找出伴奏与卡拉OK伴唱版本',
     website: 'https://www.kugou.com/',
     defaultSearchType: 'music',
-    supportedSearchType: ['music', 'album', 'artist', 'lyric'],
+    supportedSearchType: ['music', 'album', 'artist', 'sheet', 'lyric'],
     primaryKey: ['title', 'artist'],
 
     userVariables: [
@@ -852,6 +1001,81 @@ module.exports = {
         };
     },
 
+    /** 专辑详情 */
+    async getAlbumInfo(albumItem, page) {
+        const albumid = albumItem?.id;
+        if (!albumid) {
+            throw new Error('缺少专辑 ID');
+        }
+        const current = Math.max(1, Number(page) || 1);
+        const data = await getJson(ALBUM_SONG_API, {
+            albumid: String(albumid),
+            page: current,
+            pagesize: RANK_PAGE_SIZE,
+        }).catch(() => null);
+        const list = data?.data?.info || [];
+        const total = Number(data?.data?.total) || list.length;
+        const musicList = list.map(toMusicItemFromDetail).filter(Boolean);
+        return {
+            albumItem: {
+                ...albumItem,
+                worksNum: total || musicList.length,
+            },
+            musicList,
+            isEnd: current * RANK_PAGE_SIZE >= total || musicList.length === 0,
+        };
+    },
+
+    /** 歌手页的作品：type 为 music 时取歌曲，为 album 时取专辑 */
+    async getArtistWorks(artistItem, page, type) {
+        const singerid = artistItem?.id;
+        if (!singerid) {
+            throw new Error('缺少歌手 ID');
+        }
+        const current = Math.max(1, Number(page) || 1);
+        if (type === 'album') {
+            // 酷狗没有歌手专辑列表接口
+            return { data: [], isEnd: true };
+        }
+        const data = await getJson(SINGER_SONG_API, {
+            singerid: String(singerid),
+            page: current,
+            pagesize: RANK_PAGE_SIZE,
+        }).catch(() => null);
+        const list = data?.data?.info || [];
+        const total = Number(data?.data?.total) || list.length;
+        const musicList = list.map(toMusicItemFromDetail).filter(Boolean);
+        return {
+            data: musicList,
+            isEnd: current * RANK_PAGE_SIZE >= total || musicList.length === 0,
+        };
+    },
+
+    /** 歌单详情 */
+    async getMusicSheetInfo(sheetItem, page) {
+        const specialid = sheetItem?.id;
+        if (!specialid) {
+            throw new Error('缺少歌单 ID');
+        }
+        const current = Math.max(1, Number(page) || 1);
+        const data = await getJson(SPECIAL_SONG_API, {
+            specialid: String(specialid),
+            page: current,
+            pagesize: RANK_PAGE_SIZE,
+        }).catch(() => null);
+        const list = data?.data?.info || [];
+        const total = Number(data?.data?.total) || list.length;
+        const musicList = list.map(toMusicItemFromDetail).filter(Boolean);
+        return {
+            sheetItem: {
+                ...sheetItem,
+                worksNum: total || musicList.length,
+            },
+            musicList,
+            isEnd: current * RANK_PAGE_SIZE >= total || musicList.length === 0,
+        };
+    },
+
     /** 播放地址 */
     async getMediaSource(musicItem, quality) {
         const hash = musicItem?.id;
@@ -894,6 +1118,180 @@ module.exports = {
             },
             quality: fromQQ.kbps || 'standard',
         };
+    },
+
+    /**
+     * 伴奏版本候选（唱卡拉OK 时可以自己挑一个）。
+     * 与 getInstrumental 的区别是这里返回一批，让用户自己选。
+     * 优先给「人声可分离」与「带 MV」的资源
+     */
+    async getMusicInstrumentals(musicItem, page, keyword) {
+        const title =
+            String(keyword ?? '').trim() || String(musicItem?.title || '').trim();
+        const artist = String(musicItem?.artist || '').trim();
+        if (!title) {
+            return { isEnd: true, data: [] };
+        }
+        const duration = Number(musicItem?.duration) || 0;
+
+        // 多个检索词的结果按 FileHash 合并
+        const collected = new Map();
+        for (const query of buildInstrumentalQueries(title, artist)) {
+            const list = await searchSongs(query, SEARCH_PAGE_SIZE);
+            for (const song of list) {
+                const hash = String(song?.FileHash || '');
+                if (!hash || collected.has(hash)) {
+                    continue;
+                }
+                collected.set(hash, song);
+            }
+        }
+
+        const candidates = Array.from(collected.values())
+            .filter((song) =>
+                INSTRUMENTAL_MARKER.test(String(song?.SongName || '')),
+            )
+            .filter((song) => {
+                // 时长得跟原曲对得上，否则 karaoke 的时间轴会整个错位
+                const songDuration = Number(song?.Duration) || 0;
+                if (!duration || !songDuration) {
+                    return true;
+                }
+                const diff = Math.abs(songDuration - duration);
+                return diff <= Math.max(10, duration * 0.15);
+            })
+            .map((song) => {
+                const isKaraoke = KARAOKE_MARKER.test(
+                    String(song?.SongName || ''),
+                );
+                const hasMv = hasMvResource(song);
+                return {
+                    song,
+                    isKaraoke,
+                    hasMv,
+                    score:
+                        instrumentalTitleScore(
+                            title,
+                            String(song?.SongName || ''),
+                            artist,
+                            String(song?.SingerName || ''),
+                        ) +
+                        // 人声可分离的更合用，带 MV 的再往前挪一挪
+                        (isKaraoke ? 30 : 0) +
+                        (hasMv ? 15 : 0),
+                };
+            })
+            .sort((a, b) => b.score - a.score);
+
+        const items = [];
+        for (const item of candidates) {
+            const hash = item?.song?.FileHash;
+            if (!hash) {
+                continue;
+            }
+            const source = await fetchPlayUrl(hash);
+            if (!source?.url) {
+                continue;
+            }
+            const musicItem2 = toMusicItemFromSearch(item.song);
+            if (!musicItem2) {
+                continue;
+            }
+            items.push({
+                ...musicItem2,
+                url: source.url,
+                headers: {
+                    'user-agent': USER_AGENT,
+                    referer: 'https://www.kugou.com/',
+                },
+                isInstrumental: true,
+                isOriginArtist:
+                    String(musicItem?.artist || '').trim() !== '' &&
+                    String(item.song?.SingerName || '').trim() ===
+                        String(musicItem?.artist || '').trim(),
+                durationDelta: duration
+                    ? Math.round(
+                          Math.abs(
+                              (Number(item.song?.Duration) || 0) - duration,
+                          ),
+                      )
+                    : null,
+                // 卡拉OK伴唱：人声可以分离，跟着唱更合用
+                isKaraoke: item.isKaraoke,
+                // 这首歌在酷狗上配了 MV
+                hasMv: item.hasMv,
+            });
+            if (items.length >= ALTERNATIVE_LIMIT) {
+                break;
+            }
+        }
+        return { isEnd: true, data: items };
+    },
+
+    /**
+     * 伴奏版音源（唱卡拉OK 时放纯伴奏）。
+     * 搜「歌名 伴奏」，挑一条标题确实带伴奏标记、时长又和原曲接近的
+     */
+    async getInstrumental(musicItem) {
+        const title = String(musicItem?.title || '').trim();
+        if (!title) {
+            return null;
+        }
+        const duration = Number(musicItem?.duration) || 0;
+        const data = await getJson(SEARCH_API, {
+            keyword: `${title} 伴奏`,
+            page: 1,
+            pagesize: SEARCH_PAGE_SIZE,
+            platform: 'WebFilter',
+            userid: 0,
+            clientver: 2000,
+            iscorrection: 1,
+            privilege_filter: 0,
+            area_code: 1,
+            filter: 10,
+        }).catch(() => null);
+        const list = data?.data?.lists || [];
+
+        const candidates = list
+            .filter((song) => INSTRUMENTAL_MARKER.test(String(song?.SongName || '')))
+            .filter((song) => {
+                // 时长得跟原曲对得上，否则 karaoke 的时间轴会整个错位
+                const songDuration = Number(song?.Duration) || 0;
+                if (!duration || !songDuration) {
+                    return true;
+                }
+                const diff = Math.abs(songDuration - duration);
+                return diff <= Math.max(10, duration * 0.12);
+            })
+            .map((song) => ({
+                song,
+                score: instrumentalTitleScore(
+                    title,
+                    String(song?.SongName || ''),
+                    String(musicItem?.artist || ''),
+                    String(song?.SingerName || ''),
+                ),
+            }))
+            .sort((a, b) => b.score - a.score);
+
+        for (const item of candidates) {
+            const hash = item?.song?.FileHash;
+            if (!hash) {
+                continue;
+            }
+            const source = await fetchPlayUrl(hash);
+            if (source?.url) {
+                return {
+                    url: source.url,
+                    headers: {
+                        'user-agent': USER_AGENT,
+                        referer: 'https://www.kugou.com/',
+                    },
+                    quality: 'standard',
+                };
+            }
+        }
+        return null;
     },
 
     /** 歌词：酷狗 → QQ → LRCLIB */
@@ -1020,6 +1418,7 @@ module.exports = {
                 items.slice(0, 12).map(async (item) => {
                     const profile = await fetchSingerProfile(item.id);
                     if (profile) {
+                        item.avatar = item.avatar || profile.avatar;
                         item.artwork = item.artwork || profile.avatar;
                         item.description = item.description || profile.description;
                         item.worksNum = item.worksNum || profile.worksNum;
@@ -1027,6 +1426,20 @@ module.exports = {
                 }),
             );
             return { data: items, isEnd: items.length === 0 || items.length < SEARCH_PAGE_SIZE };
+        }
+
+        if (type === 'sheet') {
+            const data = await getJson(
+                SPECIAL_SEARCH_API,
+                { keyword, pagesize: SEARCH_PAGE_SIZE, page: current },
+            ).catch(() => null);
+            const list = data?.data?.info || [];
+            const total = Number(data?.data?.total) || 0;
+            const items = list.map(toSpecialSheetItem).filter(Boolean);
+            return {
+                data: items,
+                isEnd: items.length === 0 || current * SEARCH_PAGE_SIZE >= total,
+            };
         }
 
         const data = await getJson(SEARCH_API, {
