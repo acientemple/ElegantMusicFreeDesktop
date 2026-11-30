@@ -1026,7 +1026,47 @@ async function fetchKugouSource(hash) {
             return { url: playUrl };
         }
     }
+
+    // 直连全被风控挡住时（网页版服务端在海外），改走服务端自带的转发口：
+    // 同一个 URL，服务端转发出去反而能拿到直链。
+    const viaProxy = await fetchViaServerProxy(url, referer);
+    if (viaProxy && Number(viaProxy.status) === 1) {
+        const playUrl =
+            viaProxy.url ||
+            (Array.isArray(viaProxy.backup_url) ? viaProxy.backup_url[0] : '');
+        if (playUrl) {
+            return { url: playUrl };
+        }
+    }
     return null;
+}
+
+/**
+ * 走网页服务端自己的转发口（`/api/proxy`）。
+ *
+ * 桌面版没有这个端口（`process.env.PORT` 为空），直接跳过；
+ * 网页版服务端在海外，直连酷狗这类接口会被风控挡成 1002，
+ * 但它自己的转发口能拿到结果。
+ */
+async function fetchViaServerProxy(url, referer) {
+    const port =
+        typeof process !== 'undefined' && process?.env ? process.env.PORT : '';
+    if (!port) {
+        return null;
+    }
+    try {
+        const headers = JSON.stringify({ 'user-agent': USER_AGENT, referer });
+        const res = await fetch(
+            `http://127.0.0.1:${port}/api/proxy?url=${encodeURIComponent(url)}` +
+                `&method=GET&headers=${encodeURIComponent(headers)}`,
+        );
+        if (!res.ok) {
+            return null;
+        }
+        return await res.json();
+    } catch (e) {
+        return null;
+    }
 }
 
 
