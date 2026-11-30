@@ -2184,8 +2184,9 @@ function toSheetItem(raw, source) {
         return {
             id: mediaId('kg', raw.specialid),
             platform: PLATFORM,
-            title: raw.nickname || raw.specialname || '',
-            artist: raw.singername || '',
+            // specialname 才是歌单名，nickname 是创建者昵称
+            title: raw.specialname || raw.nickname || '',
+            artist: raw.nickname || raw.singername || '',
             artwork: toKgImage(raw.imgurl),
             description: String(raw.intro || '').trim(),
             worksNum: Number(raw.songcount) || 0,
@@ -2352,57 +2353,66 @@ async function fetchKgSingerProfile(singerid) {
 /**
  * 专辑 / 歌手 / 歌单的检索。
  *
- * 顺序与歌曲检索一致：网易云官方 → QQ 音乐 → 酷狗，
- * 第一个有结果的来源说了算，避免同一个平台在列表里出现两遍。
+ * 多源合并：网易云官方、QQ 音乐（只有专辑）、酷狗各取一页，按 id 去重后一起返回。
+ *
+ * 三个源并发跑，互不阻塞：
+ * - 网易云检索是按 IP 分级风控的，境外 IP 会被整片挡成 code=-462，
+ *   这时酷狗 / QQ 的结果照常出现，不会让整栏空白；
+ * - 境内 IP 网易云正常，酷狗的结果是额外补充，两个平台的歌单一起给。
  */
 async function searchMedia(query, page, type) {
     const current = Math.max(1, Number(page) || 1);
     const offset = (current - 1) * MEDIA_PAGE_SIZE;
     const errors = [];
 
+    const [neteaseRes, qqRes, kugouRes] = await Promise.all([
+        searchNeteaseMedia(query, type, MEDIA_PAGE_SIZE, offset)
+            .then((result) => ({ ok: true, result }))
+            .catch((e) => ({ ok: false, error: e })),
+        type === 'album'
+            ? searchQqSmartbox(query, 'album')
+                  .then((list) => ({ ok: true, list }))
+                  .catch((e) => ({ ok: false, error: e }))
+            : Promise.resolve({ ok: true, list: [] }),
+        searchKugouMedia(query, type, current)
+            .then((result) => ({ ok: true, result }))
+            .catch((e) => ({ ok: false, error: e })),
+    ]);
+
+    const collected = [];
+    /** 还有下一页的源数量，全部耗尽才算到底 */
+    let alive = 0;
+
     // 1. 网易云官方
-    try {
-        const result = await searchNeteaseMedia(
-            query,
-            type,
-            MEDIA_PAGE_SIZE,
-            offset,
-        );
-        if (result.data.length) {
-            return {
-                data: result.data,
-                isEnd: offset + result.data.length >= result.total,
-            };
+    if (neteaseRes.ok) {
+        const { result } = neteaseRes;
+        collected.push(...result.data);
+        if (result.data.length >= MEDIA_PAGE_SIZE) {
+            alive++;
         }
-    } catch (e) {
-        errors.push(`网易云: ${e?.message || e}`);
+    } else {
+        errors.push(`网易云: ${neteaseRes.error?.message || neteaseRes.error}`);
     }
 
     // 2. QQ 音乐（只有专辑；歌手与歌单这两块它没有可用的接口）
-    if (type === 'album') {
-        try {
-            const list = await searchQqSmartbox(query, 'album');
-            const data = list.map((item) => toAlbumItem(item, 'qq')).filter(Boolean);
-            if (data.length) {
-                return { data, isEnd: true };
-            }
-        } catch (e) {
-            errors.push(`QQ音乐: ${e?.message || e}`);
-        }
+    if (qqRes.ok && qqRes.list.length) {
+        collected.push(
+            ...qqRes.list.map((item) => toAlbumItem(item, 'qq')).filter(Boolean),
+        );
+    } else if (!qqRes.ok) {
+        errors.push(`QQ音乐: ${qqRes.error?.message || qqRes.error}`);
     }
 
     // 3. 酷狗
-    try {
-        const result = await searchKugouMedia(query, type, current);
+    if (kugouRes.ok) {
+        const { result } = kugouRes;
         const mapper =
             type === 'album'
                 ? toAlbumItem
                 : type === 'artist'
                     ? toArtistItem
                     : toSheetItem;
-        const data = result.list
-            .map((item) => mapper(item, 'kg'))
-            .filter(Boolean);
+        const data = result.list.map((item) => mapper(item, 'kg')).filter(Boolean);
         if (data.length) {
             if (type === 'artist') {
                 // 补头像与简介：只补前几个，别把接口打太狠
@@ -2421,19 +2431,37 @@ async function searchMedia(query, page, type) {
                     }),
                 );
             }
-            return {
-                data,
-                isEnd: offset + data.length >= result.total,
-            };
+            collected.push(...data);
+            if (data.length >= MEDIA_PAGE_SIZE) {
+                alive++;
+            }
         }
-    } catch (e) {
-        errors.push(`酷狗: ${e?.message || e}`);
+    } else {
+        errors.push(`酷狗: ${kugouRes.error?.message || kugouRes.error}`);
     }
 
-    if (errors.length) {
-        throw new Error(`搜索接口暂时不可用：${errors.join('; ')}`);
+    if (!collected.length) {
+        if (errors.length) {
+            throw new Error(`搜索接口暂时不可用：${errors.join('; ')}`);
+        }
+        return { data: [], isEnd: true };
     }
-    return { data: [], isEnd: true };
+
+    // 三个源的 id 前缀不同（纯数字 / qq: / kg:），按 id 去重即可
+    const seen = new Set();
+    const data = collected.filter((item) => {
+        const key = String(item.id);
+        if (seen.has(key)) {
+            return false;
+        }
+        seen.add(key);
+        return true;
+    });
+
+    return {
+        data,
+        isEnd: alive === 0,
+    };
 }
 
 /** 专辑详情：按 id 前缀分发到对应平台 */
@@ -2597,10 +2625,10 @@ async function fetchSheetDetail(sheetItem, page) {
 
 module.exports = {
     platform: PLATFORM,
-    version: '1.8.0',
+    version: '1.9.0',
     author: 'MusicFree',
     description:
-        '完整版搜索：网易云 / QQ音乐 / 酷狗多源检索，只返回能整轨播放的歌曲，并可按歌名找出同一首歌的其他完整版本；唱卡拉OK 时还能找出伴奏与卡拉OK伴唱版本；专辑 / 歌手 / 歌单也能跨源检索',
+        '完整版搜索：网易云 / QQ音乐 / 酷狗多源检索，只返回能整轨播放的歌曲，并可按歌名找出同一首歌的其他完整版本；唱卡拉OK 时还能找出伴奏与卡拉OK伴唱版本；专辑 / 歌手 / 歌单也是多源合并，网易云被风控挡住时仍有结果',
     cacheControl: 'no-cache',
     supportedSearchType: ['music', 'album', 'artist', 'sheet'],
     // 关联歌词时一并存下歌名与歌手，网易云没有歌词时能据此去别的平台找
