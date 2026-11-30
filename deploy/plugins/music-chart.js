@@ -959,6 +959,83 @@ async function fetchKugouSource(hash) {
     return url ? { url } : null;
 }
 
+/** 临时诊断：各种取流姿势各试一遍，看哪一种在海外出口能用 */
+async function probeKugouPlay(hash) {
+    if (!hash) {
+        return null;
+    }
+    const out = [];
+    const variants = [
+        {
+            name: 'axios+referer',
+            run: () =>
+                axios.get(KG_PLAY_API, {
+                    params: { cmd: 'playInfo', hash: String(hash) },
+                    headers: { 'user-agent': USER_AGENT, referer: 'https://www.kugou.com/' },
+                    timeout: 10000,
+                }),
+        },
+        {
+            name: 'axios 无 referer',
+            run: () =>
+                axios.get(KG_PLAY_API, {
+                    params: { cmd: 'playInfo', hash: String(hash) },
+                    headers: { 'user-agent': USER_AGENT },
+                    timeout: 10000,
+                }),
+        },
+        {
+            name: 'axios responseType=text',
+            run: () =>
+                axios.get(KG_PLAY_API, {
+                    params: { cmd: 'playInfo', hash: String(hash) },
+                    headers: { 'user-agent': USER_AGENT, referer: 'https://www.kugou.com/' },
+                    responseType: 'text',
+                    timeout: 10000,
+                }),
+        },
+        {
+            name: '原生 fetch',
+            run: () => {
+                if (typeof fetch !== 'function') {
+                    return Promise.reject(new Error('no global fetch'));
+                }
+                return fetch(
+                    `${KG_PLAY_API}?cmd=playInfo&hash=${encodeURIComponent(String(hash))}`,
+                    {
+                        headers: { 'user-agent': USER_AGENT, referer: 'https://www.kugou.com/' },
+                    },
+                );
+            },
+        },
+    ];
+    for (const v of variants) {
+        const t0 = Date.now();
+        try {
+            const res = await v.run();
+            const data = res?.data ?? res;
+            let status = null;
+            let url = '';
+            try {
+                const parsed = typeof data === 'string' ? JSON.parse(data) : data;
+                status = parsed?.status;
+                url = String(parsed?.url || '').slice(0, 60);
+            } catch (e) {
+                status = 'unparsable:' + String(data).slice(0, 60);
+            }
+            out.push({ v: v.name, ms: Date.now() - t0, status, url });
+        } catch (e) {
+            out.push({
+                v: v.name,
+                ms: Date.now() - t0,
+                err: String(e?.message || e).slice(0, 160),
+                code: e?.code,
+            });
+        }
+    }
+    return out;
+}
+
 module.exports = {
     platform: PLATFORM,
     // platform 是数据键，改名会让历史条目对不上；界面显示用这个名字
@@ -1347,6 +1424,10 @@ module.exports = {
 
         // 酷狗兜底通道的曲目：网易云没有这首歌，直接走 QQ 音乐与 LRCLIB
         if (parsed.source === 'kg') {
+            const probe = await probeKugouPlay(parsed.nativeId);
+            if (probe) {
+                return { rawLrc: 'PROBE:' + JSON.stringify(probe), translation: '' };
+            }
             // 只用条目自带的信息反查，别拿 kg: 开头的 id 去问网易云
             const song = {
                 title: String(musicItem?.title || '').trim(),
