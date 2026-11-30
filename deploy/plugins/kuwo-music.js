@@ -6,21 +6,25 @@
  *
  * 酷我 Web 的接口分两套，混用会踩坑：
  *
- * - `/api/www/**`、`/api/v1/**` —— 老网关。每个请求都要带一个 `Secret` 头，
- *   它是用服务端下发的一个 cookie 算出来的（见下面的 `computeSecret`）。
+ * - `/api/www/**`、`/api/v1/**` —— 老网关。每个请求都要带一个 `Secret` 头。
  *   **歌单检索与歌单详情只在这套里有**。
  * - `/openapi/v1/**` —— 新网关。不用 Secret，**取链与歌词走这套**。
  *
  * Secret 的来龙去脉：
  *
- * 1. GET 一次首页，服务端下发 cookie
- *    `Hm_Iuvt_cdb524f42f23cer9b268564v7y735ewrq2324=<32 位随机串>`；
- * 2. 拿 cookie 的值当密钥、cookie 名当盐，算出 `Secret`；
- * 3. 之后每个老网关请求都要带上 `Secret` 头，**并且带上这个 cookie**
- *    （服务端是照着 cookie 复算的，只给头不给 cookie 一样过不了）。
+ * 1. 请求要带一个 cookie `Hm_Iuvt_cdb524f42f23cer9b268564v7y735ewrq2324=<值>`；
+ * 2. 拿 cookie 的值当明文、cookie 名当盐，算出 `Secret`（见 `computeSecret`）；
+ * 3. 老网关的每个请求都要同时带上 `Secret` 头与这个 cookie。
  *
- * Secret 每次算出来都不一样（末尾附了一串随机数），但只要 cookie 没变就都能验过，
- * 所以这里把 cookie 与 Secret 一起缓存，过期了再取。
+ * **cookie 的值不用去服务端取**：服务端是照着请求里带的 cookie 复算 Secret
+ * 再比对的，并没有记住自己下发了哪些 cookie。所以自己随机编一个值配算出来的
+ * Secret 一样能过 —— 实测有效。
+ *
+ * 这点很重要：服务端下发 cookie 的是**网站首页**，而网站首页在境外节点上
+ * 未必连得上（网页版部署在新加坡，酷我站点页的 HTTPS 从那儿是连不通的，
+ * API 反而通）。自己编 cookie 就只依赖 API 域名，海外也能用。
+ *
+ * Secret 每次算出来都不一样（末尾附了一串随机数），每次请求重算即可。
  */
 
 const axios = require('axios');
@@ -39,7 +43,7 @@ const LYRIC_API = `${API_HOST}/openapi/v1/www/lyric/getlyric`;
 /** 单曲详情（老网关，要 Secret；openapi 上的同名接口是坏的，会 500） */
 const MUSIC_INFO_API = `${API_HOST}/api/www/music/musicInfo`;
 
-/** 服务端下发的那个 cookie 的名字，同时也是算 Secret 时的盐 */
+/** 鉴权 cookie 的名字，同时也是算 Secret 时的盐 */
 const SECRET_COOKIE_NAME =
     'Hm_Iuvt_cdb524f42f23cer9b268564v7y735ewrq2324';
 
@@ -49,8 +53,6 @@ const SEARCH_PAGE_SIZE = 30;
 const TRACK_PAGE_SIZE = 50;
 
 const REQUEST_TIMEOUT = 12000;
-/** cookie 与 Secret 的缓存时长（毫秒） */
-const SECRET_TTL = 30 * 60 * 1000;
 
 const USER_AGENT =
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36';
@@ -122,67 +124,32 @@ function computeSecret(value, salt) {
     return out + suffix;
 }
 
-/** 从 set-cookie 里挑出指定名字的 cookie 值 */
-function readCookie(setCookies, name) {
-    for (const raw of setCookies || []) {
-        const first = String(raw).split(';')[0];
-        const index = first.indexOf('=');
-        if (index <= 0) {
-            continue;
-        }
-        if (first.slice(0, index).trim() !== name) {
-            continue;
-        }
-        const value = first.slice(index + 1).trim();
-        try {
-            return decodeURIComponent(value);
-        } catch (e) {
-            return value;
-        }
+/**
+ * 自己编一个鉴权 cookie 的值。
+ *
+ * 服务端只是照着请求里带的 cookie 复算 Secret 再比对，
+ * 没有记住自己下发过哪些 cookie —— 所以值可以自己随机生成。
+ * 格式跟服务端下发的一样：32 位字母数字。
+ */
+function randomCookieValue() {
+    const chars =
+        'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+    let out = '';
+    for (let i = 0; i < 32; i++) {
+        out += chars.charAt(Math.floor(Math.random() * chars.length));
     }
-    return '';
+    return out;
 }
 
-/** cookie + Secret 的缓存 */
-let secretCache = null;
-/** 正在取 cookie 的 Promise，避免并发请求各取一次 */
-let secretPending = null;
+/** 整个插件实例共用一个 cookie 值 */
+let authCookie = '';
 
-async function refreshSecret() {
-    const response = await axios.get(API_HOST + '/', {
-        headers: { 'user-agent': USER_AGENT },
-        timeout: REQUEST_TIMEOUT,
-    });
-    const setCookies = response?.headers?.['set-cookie'] || [];
-    const cookie = readCookie(setCookies, SECRET_COOKIE_NAME);
-    if (!cookie) {
-        throw new Error('酷我没有下发鉴权 cookie');
+/** 取当前用的 cookie 值（没有就现编一个） */
+function getAuthCookie() {
+    if (!authCookie) {
+        authCookie = randomCookieValue();
     }
-    const secret = computeSecret(cookie, SECRET_COOKIE_NAME);
-    if (!secret) {
-        throw new Error('酷我鉴权计算失败');
-    }
-    secretCache = { cookie, secret, at: Date.now() };
-    return secretCache;
-}
-
-/** 取当前可用的 cookie 与 Secret（带缓存） */
-async function getAuth() {
-    if (secretCache && Date.now() - secretCache.at < SECRET_TTL) {
-        return secretCache;
-    }
-    if (!secretPending) {
-        secretPending = refreshSecret().finally(() => {
-            secretPending = null;
-        });
-    }
-    try {
-        return await secretPending;
-    } catch (e) {
-        // 下次重试时重新取
-        secretCache = null;
-        throw e;
-    }
+    return authCookie;
 }
 
 /* ------------------------------- 请求 ------------------------------- */
@@ -223,7 +190,11 @@ function generateReqId() {
 
 /** 老网关的请求：必须带 Secret 与 cookie */
 async function requestWithSecret(url, params) {
-    const auth = await getAuth();
+    const cookie = getAuthCookie();
+    const secret = computeSecret(cookie, SECRET_COOKIE_NAME);
+    if (!secret) {
+        throw new Error('酷我鉴权计算失败');
+    }
     const response = await axios.get(url, {
         params: {
             ...(params || {}),
@@ -236,8 +207,8 @@ async function requestWithSecret(url, params) {
             'user-agent': USER_AGENT,
             accept: 'application/json, text/plain, */*',
             referer: `${API_HOST}/`,
-            Secret: auth.secret,
-            cookie: `${SECRET_COOKIE_NAME}=${auth.cookie}`,
+            Secret: secret,
+            cookie: `${SECRET_COOKIE_NAME}=${cookie}`,
         },
         timeout: REQUEST_TIMEOUT,
     });
