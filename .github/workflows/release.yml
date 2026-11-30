@@ -33,7 +33,11 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 18
+          # Node 22：better-sqlite3 v12 只有 node-v115(20)/v127(22)/v131(23)/v137(24)
+          # 的预编译包，没有 Node 18 的 node-v108。
+          # 用 Node 18 时 prebuild-install 会回退到 node-gyp 现场编译，
+          # 而 runner 上没有可用的 VS 工具链 → npm install 直接失败。
+          node-version: 22
 
       - name: 读取版本号并校验与 tag 一致
         id: meta
