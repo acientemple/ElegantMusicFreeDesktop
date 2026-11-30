@@ -37,6 +37,12 @@ import { useCurrentMusic } from "@renderer/core/track-player/hooks";
 import isLocalMusic from "@/renderer/utils/is-local-music";
 import { isWeb } from "@/renderer/utils/is-web";
 import AppConfig from "@shared/app-config/renderer";
+import {
+    getTrackableSheetId,
+    markMusicOriginSheet,
+
+    clearLocateTarget,
+    useLocateTarget } from "@renderer/core/music-locate";
 import PluginManager from "@shared/plugin-manager/renderer";
 import { shellUtil } from "@shared/utils/renderer";
 import {
@@ -50,10 +56,7 @@ import {
     setVerifiedDuration,
     useVerifiedDurations,
 } from "@/renderer/core/music-duration";
-import {
-    clearLocateTarget,
-    useLocateTarget,
-} from "@/renderer/core/music-locate";
+
 
 interface IMusicListProps {
     /** 展示的播放列表 */
@@ -771,14 +774,22 @@ function _MusicList(props: IMusicListProps) {
                                     doubleClickBehavior ??
                                     AppConfig.getConfig("playMusic.clickMusicList");
                                     const rawItem = musicList[row.index] ?? row.original;
+                                    // 记下这几首是从哪个歌单打开的：
+                                    // 同一首歌常常同时在好几个歌单里，
+                                    // 定位时得知道该回哪个
+                                    const sourceSheetId = getTrackableSheetId(musicSheet);
                                     if (config === "replace") {
+                                        const queue = table.getRowModel().rows.map(
+                                            (it) => musicList[it.index] ?? it.original,
+                                        );
+                                        // 整个歌单进了队列，队列里的每一首都算
+                                        markMusicOriginSheet(sourceSheetId, queue);
                                         trackPlayer.playMusicWithReplaceQueue(
-                                            table.getRowModel().rows.map(
-                                                (it) => musicList[it.index] ?? it.original,
-                                            ),
+                                            queue,
                                             rawItem,
                                         );
                                     } else {
+                                        markMusicOriginSheet(sourceSheetId, rawItem);
                                         trackPlayer.playMusic(rawItem);
                                     }
                                 }}

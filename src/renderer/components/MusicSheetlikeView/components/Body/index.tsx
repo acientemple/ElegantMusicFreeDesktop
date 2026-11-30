@@ -12,6 +12,10 @@ import MusicSheet from "@/renderer/core/music-sheet";
 import AppConfig from "@shared/app-config/renderer";
 import { useTranslation } from "react-i18next";
 import { applyMusicMeta, useMusicMeta } from "@/renderer/core/music-meta";
+import {
+    getTrackableSheetId,
+    markMusicOriginSheet,
+} from "@renderer/core/music-locate";
 
 interface IProps {
     musicSheet: IMusic.IMusicSheetItem;
@@ -78,6 +82,12 @@ export default function Body(props: IProps) {
                         title={t("music_sheet_like_view.play_all")}
                         onClick={() => {
                             if (musicList.length) {
+                                // 整张歌单进队列，队列里的每一首都记成
+                                // 「从这张歌单打开的」
+                                markMusicOriginSheet(
+                                    getTrackableSheetId(musicSheet),
+                                    musicList,
+                                );
                                 trackPlayer.playMusicWithReplaceQueue(musicList);
                             }
                         }}
