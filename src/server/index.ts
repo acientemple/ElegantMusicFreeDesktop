@@ -44,6 +44,16 @@ import {
 const port = Number(process.env.PORT || 8787);
 const host = process.env.HOST || "0.0.0.0";
 
+/**
+ * 把服务端自己的端口交给插件。
+ *
+ * 插件里的 `process.env` 是宿主给的 `env` 对象，读不到真正的环境变量，
+ * 所以这里显式挂一个变量，由 plugin.ts 转发给插件（见 plugin.ts 的 env）。
+ * 网页版服务端在海外，直连酷狗这类接口会被风控挡掉，
+ * 但服务端自带的转发口能拿到结果，插件拿这个端口就能改走转发口。
+ */
+process.env.MUSICFREE_WEB_SERVER_PORT = String(port);
+
 /** 前端构建产物目录 */
 const webRoot = path.resolve(
     process.env.MUSICFREE_WEB_ROOT || path.resolve(__dirname, "../../web-dist"),

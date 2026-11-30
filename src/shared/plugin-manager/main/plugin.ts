@@ -102,6 +102,14 @@ export class Plugin {
                     os: process.platform,
                     appVersion: app.getVersion(),
                     lang: AppConfig.getConfig("normal.language"),
+                    /**
+                     * 网页服务端场景：服务端自己的端口。
+                     *
+                     * 服务端在海外，直连酷狗这类接口会被风控挡掉，
+                     * 但它自带的转发口能拿到结果；插件拿这个端口就能改走转发口。
+                     * 桌面版没有这个环境变量，这里是空串，插件会自动跳过。
+                     */
+                    webServerPort: process.env.MUSICFREE_WEB_SERVER_PORT || "",
                 };
                 const _process = {
                     platform: process.platform,

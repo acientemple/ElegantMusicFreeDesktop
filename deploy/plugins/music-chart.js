@@ -431,6 +431,20 @@ function getUserVariables() {
     }
 }
 
+/**
+ * 宿主给的 env 对象。
+ *
+ * 插件里的 `process.env` 指的就是它（宿主把 `env` 同时传给了 process.env），
+ * 里面没有真正的环境变量，只有 os / appVersion / lang / webServerPort 这些。
+ */
+function getEnv() {
+    try {
+        return env || {};
+    } catch (e) {
+        return {};
+    }
+}
+
 function buildCookie() {
     const raw = String(getUserVariables().cookie || '').trim();
     const map = new Map();
@@ -1044,13 +1058,15 @@ async function fetchKugouSource(hash) {
 /**
  * 走网页服务端自己的转发口（`/api/proxy`）。
  *
- * 桌面版没有这个端口（`process.env.PORT` 为空），直接跳过；
+ * 桌面版没有这个端口（宿主给的 `env.webServerPort` 是空串），直接跳过；
  * 网页版服务端在海外，直连酷狗这类接口会被风控挡成 1002，
  * 但它自己的转发口能拿到结果。
+ *
+ * 注意端口要从 `env` 拿：插件里的 `process.env` 是宿主给的 `env` 对象，
+ * 里面没有环境变量。
  */
 async function fetchViaServerProxy(url, referer) {
-    const port =
-        typeof process !== 'undefined' && process?.env ? process.env.PORT : '';
+    const port = String(getEnv().webServerPort || '').trim();
     if (!port) {
         return null;
     }
@@ -1067,40 +1083,6 @@ async function fetchViaServerProxy(url, referer) {
     } catch (e) {
         return null;
     }
-}
-
-/** 临时诊断：把服务端转发口这条路的实际情况报出来 */
-async function probeServerProxy(hash) {
-    const port =
-        typeof process !== 'undefined' && process?.env ? process.env.PORT : '';
-    const out = {
-        hasProcess: typeof process !== 'undefined',
-        port: String(port || ''),
-        hasFetch: typeof fetch === 'function',
-        envKeys:
-            typeof process !== 'undefined' && process?.env
-                ? Object.keys(process.env).filter((k) => /PORT|HOST|NODE/.test(k)).join(',')
-                : '',
-    };
-    const url = `${KG_PLAY_API}?cmd=playInfo&hash=${encodeURIComponent(String(hash))}`;
-    if (typeof fetch === 'function' && port) {
-        try {
-            const headers = JSON.stringify({
-                'user-agent': USER_AGENT,
-                referer: 'https://www.kugou.com/',
-            });
-            const res = await fetch(
-                `http://127.0.0.1:${port}/api/proxy?url=${encodeURIComponent(url)}` +
-                    `&method=GET&headers=${encodeURIComponent(headers)}`,
-            );
-            const text = await res.text();
-            out.http = res.status;
-            out.body = text.slice(0, 200);
-        } catch (e) {
-            out.err = String(e?.message || e).slice(0, 200);
-        }
-    }
-    return out;
 }
 
 
@@ -1492,10 +1474,6 @@ module.exports = {
 
         // 酷狗兜底通道的曲目：网易云没有这首歌，直接走 QQ 音乐与 LRCLIB
         if (parsed.source === 'kg') {
-            const probe = await probeServerProxy(parsed.nativeId);
-            if (probe) {
-                return { rawLrc: 'PROBE:' + JSON.stringify(probe), translation: '' };
-            }
             // 只用条目自带的信息反查，别拿 kg: 开头的 id 去问网易云
             const song = {
                 title: String(musicItem?.title || '').trim(),
