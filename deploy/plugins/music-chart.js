@@ -1280,7 +1280,11 @@ module.exports = {
 
         // 酷狗兜底通道的曲目：网易云没有这首歌，直接走 QQ 音乐与 LRCLIB
         if (parsed.source === 'kg') {
-            const song = await resolveSongName(musicItem);
+            // 只用条目自带的信息反查，别拿 kg: 开头的 id 去问网易云
+            const song = {
+                title: String(musicItem?.title || '').trim(),
+                artist: String(musicItem?.artist || '').trim(),
+            };
             const fallback = await fetchFallbackLyric(song.title, song.artist);
             if (fallback) {
                 return fallback;
