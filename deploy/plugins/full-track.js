@@ -1997,14 +1997,612 @@ function buildQueries(title, artist) {
     );
 }
 
+/* ---------------------------- 专辑 / 歌手 / 歌单 ---------------------------- */
+
+/**
+ * 搜索页的「专辑 / 作者 / 歌单」三个标签页，
+ * 按插件声明的 supportedSearchType 列出检索源。
+ *
+ * 各平台的接口能力并不一样，这里的取舍：
+ *
+ * - **网易云官方**：三个类型都支持，详情接口也齐（专辑 / 歌手 / 歌单），
+ *   国内直连最准；海外会被风控挡掉，这时退到下面两个来源；
+ * - **QQ 音乐**：专辑能搜（smartbox 分区），但没有歌单检索，
+ *   歌手的歌曲列表接口也已下线（v8 接口 404、musicu 接口要签名），
+ *   所以 QQ 只用于专辑；
+ * - **酷狗**：专辑、歌手、歌单都能搜，三者的详情接口也都在，
+ *   是海外环境下最完整的兜底。
+ *
+ * 专辑 / 歌手 / 歌单的 id 沿用歌曲那套来源前缀（qq: / kg:），
+ * 纯数字留给网易云 —— 详情方法靠前缀就知道该走哪个平台的接口。
+ */
+
+const MEDIA_SEARCH_TYPE = { album: 10, artist: 100, sheet: 1000 };
+
+/** 非歌曲类型每页的条数 */
+const MEDIA_PAGE_SIZE = 30;
+
+/** 详情页每页的条数 */
+const MEDIA_DETAIL_PAGE_SIZE = 50;
+
+const QQ_SMARTBOX_API = 'https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg';
+const QQ_ALBUM_INFO_API = 'https://c.y.qq.com/v8/fcg-bin/fcg_v8_album_info_cp.fcg';
+
+const KG_ALBUM_SEARCH_API = 'https://mobileservice.kugou.com/api/v3/search/album';
+const KG_ALBUM_SONG_API = 'https://mobileservice.kugou.com/api/v3/album/song';
+const KG_SINGER_SEARCH_API = 'https://mobileservice.kugou.com/api/v3/search/singer';
+const KG_SINGER_INFO_API = 'https://mobileservice.kugou.com/api/v3/singer/info';
+const KG_SINGER_SONG_API = 'https://mobileservice.kugou.com/api/v3/singer/song';
+const KG_SPECIAL_SEARCH_API = 'https://mobileservice.kugou.com/api/v3/search/special';
+const KG_SPECIAL_SONG_API = 'https://mobileservice.kugou.com/api/v5/special/song';
+
+/** 带超时的 JSON 请求 */
+async function getJson(url, params, headers, timeout) {
+    const response = await axios.get(url, {
+        params: params || {},
+        headers: { 'user-agent': USER_AGENT, ...(headers || {}) },
+        timeout: timeout || 12000,
+    });
+    return response?.data;
+}
+
+/** 按来源给 id 加前缀，纯数字留给网易云 */
+function mediaId(source, nativeId) {
+    const text = String(nativeId ?? '');
+    if (source === 'qq') {
+        return QQ_ID_PREFIX + text;
+    }
+    if (source === 'kg') {
+        return KG_ID_PREFIX + text;
+    }
+    return text;
+}
+
+/** 本地切片：网易云的详情接口一次给全，曲目由插件自己分页 */
+function paginate(list, page, pageSize) {
+    const current = Math.max(1, Number(page) || 1);
+    const start = (current - 1) * pageSize;
+    const items = list || [];
+    return {
+        musicList: items.slice(start, start + pageSize),
+        isEnd: start + pageSize >= items.length,
+    };
+}
+
+/** 酷狗的图片地址里带 {size} 占位 */
+function toKgImage(url, size = 400) {
+    if (!url) {
+        return '';
+    }
+    return String(url).replace(/\{size\}/g, String(size)).replace(/^http:\/\//, 'https://');
+}
+
+function toAlbumItem(raw, source) {
+    if (!raw) {
+        return null;
+    }
+    if (source === 'qq') {
+        if (!raw.mid) {
+            return null;
+        }
+        return {
+            id: mediaId('qq', raw.mid),
+            platform: PLATFORM,
+            title: raw.name || '',
+            artist: raw.singer || '',
+            album: raw.name || '',
+            artwork: toHttps(raw.pic || ''),
+            description: '',
+        };
+    }
+    if (source === 'kg') {
+        if (!raw.albumid) {
+            return null;
+        }
+        return {
+            id: mediaId('kg', raw.albumid),
+            platform: PLATFORM,
+            title: raw.albumname || '',
+            artist: raw.singername || '',
+            album: raw.albumname || '',
+            artwork: toKgImage(raw.imgurl),
+            description: String(raw.intro || '').trim(),
+            worksNum: Number(raw.songcount) || 0,
+            createAt: raw.publishtime
+                ? Date.parse(String(raw.publishtime).replace(/-/g, '/'))
+                : undefined,
+        };
+    }
+    if (!raw.id) {
+        return null;
+    }
+    return {
+        id: mediaId('ne', raw.id),
+        platform: PLATFORM,
+        title: raw.name || '',
+        artist: raw.artist?.name || (raw.alias || [])[0] || '',
+        album: raw.name || '',
+        artwork: toHttps(raw.picUrl || raw.blurPicUrl || ''),
+        description: raw.description || raw.briefDesc || '',
+        worksNum: Number(raw.size) || 0,
+        createAt: raw.publishTime || undefined,
+    };
+}
+
+function toArtistItem(raw, source, profile) {
+    if (!raw) {
+        return null;
+    }
+    let nativeId = '';
+    let name = '';
+    let avatar = '';
+    let worksNum = 0;
+    let description = '';
+
+    if (source === 'qq') {
+        nativeId = raw.mid;
+        name = raw.name || '';
+        avatar = toHttps(raw.pic || '');
+    } else if (source === 'kg') {
+        nativeId = raw.singerid;
+        name = raw.singername || '';
+        avatar = toKgImage(raw.imgurl);
+        worksNum = Number(profile?.worksNum) || 0;
+        description = String(profile?.description || '');
+    } else {
+        nativeId = raw.id;
+        name = raw.name || '';
+        avatar = toHttps(raw.picUrl || raw.img1v1Url || '');
+        worksNum = Number(raw.musicSize) || 0;
+        description = raw.briefDesc || '';
+    }
+    if (!nativeId) {
+        return null;
+    }
+    return {
+        id: mediaId(source, nativeId),
+        platform: PLATFORM,
+        // 歌手卡片读的是 name / avatar，老字段 title / artwork 也一并给上
+        name,
+        avatar,
+        title: name,
+        artist: name,
+        artwork: avatar,
+        description,
+        worksNum,
+    };
+}
+
+function toSheetItem(raw, source) {
+    if (!raw) {
+        return null;
+    }
+    if (source === 'kg') {
+        if (!raw.specialid) {
+            return null;
+        }
+        return {
+            id: mediaId('kg', raw.specialid),
+            platform: PLATFORM,
+            title: raw.nickname || raw.specialname || '',
+            artist: raw.singername || '',
+            artwork: toKgImage(raw.imgurl),
+            description: String(raw.intro || '').trim(),
+            worksNum: Number(raw.songcount) || 0,
+            playCount: Number(raw.playcount) || Number(raw.collectcount) || 0,
+            createAt: raw.publishtime
+                ? Date.parse(String(raw.publishtime).replace(/-/g, '/'))
+                : undefined,
+        };
+    }
+    if (!raw.id) {
+        return null;
+    }
+    return {
+        id: mediaId('ne', raw.id),
+        platform: PLATFORM,
+        title: raw.name || '',
+        artist: raw.creator?.nickname || '',
+        artwork: toHttps(raw.coverImgUrl || raw.picUrl || ''),
+        description: raw.description || '',
+        worksNum: Number(raw.trackCount) || 0,
+        playCount: Number(raw.playCount || raw.subscribedCount) || 0,
+        createAt: raw.createTime || raw.updateTime || undefined,
+    };
+}
+
+/** QQ 专辑里的歌曲 */
+function qqSongToMusicItem(song) {
+    if (!song || !song.songmid) {
+        return null;
+    }
+    const artists = (song.singer || [])
+        .map((item) => String(item?.name || ''))
+        .filter(Boolean)
+        .join(' / ');
+    return {
+        id: QQ_ID_PREFIX + String(song.songmid),
+        platform: PLATFORM,
+        title: String(song.songname || '未知歌曲'),
+        artist: artists || '未知歌手',
+        album: String(song.albumname || ''),
+        artwork: toHttps(song.albumpic || ''),
+        duration: Math.round(Number(song.interval) || 0),
+    };
+}
+
+/** 酷狗的歌曲只有 "歌手 - 歌名" 这种拼接字段 */
+function kgSongToMusicItem(song) {
+    if (!song || !song.hash) {
+        return null;
+    }
+    const filename = String(song.filename || '');
+    const parts = filename.split(' - ');
+    const artist = parts.length > 1 ? parts[0].trim() : '';
+    const title = parts.length > 1 ? parts.slice(1).join(' - ').trim() : filename.trim();
+    return {
+        id: KG_ID_PREFIX + String(song.hash),
+        platform: PLATFORM,
+        title: title || '未知歌曲',
+        artist: artist || '未知歌手',
+        album: String(song.album_name || ''),
+        artwork: toKgImage(song.imgurl),
+        duration: Math.round(Number(song.duration) || 0),
+    };
+}
+
+/** 网易云官方的专辑 / 歌手 / 歌单检索 */
+async function searchNeteaseMedia(query, type, limit, offset) {
+    const data = await request('/api/search/get/web', {
+        s: query,
+        type: MEDIA_SEARCH_TYPE[type],
+        offset,
+        limit,
+        total: true,
+        csrf_token: '',
+    });
+    const result = data?.result;
+    if (!result) {
+        // 海外 IP 会被风控挡掉，这里返回 code=-462
+        throw new Error(data?.msg || `code=${data?.code}`);
+    }
+    let raw = [];
+    let total = 0;
+    if (type === 'album') {
+        raw = result.albums || [];
+        total = Number(result.albumCount) || 0;
+    } else if (type === 'artist') {
+        raw = result.artists || [];
+        total = Number(result.artistCount) || 0;
+    } else {
+        raw = result.playlists || [];
+        total = Number(result.playlistCount) || 0;
+    }
+    const mapper =
+        type === 'album'
+            ? toAlbumItem
+            : type === 'artist'
+                ? toArtistItem
+                : toSheetItem;
+    return {
+        data: raw.map((item) => mapper(item, 'ne')).filter(Boolean),
+        total,
+    };
+}
+
+/** QQ smartbox 的分区检索（album / singer） */
+async function searchQqSmartbox(query, section) {
+    const data = await getJson(
+        QQ_SMARTBOX_API,
+        {
+            key: query,
+            format: 'json',
+            inCharset: 'utf8',
+            outCharset: 'utf-8',
+        },
+        { referer: 'https://y.qq.com/' },
+    );
+    return data?.data?.[section]?.itemlist || [];
+}
+
+/** 酷狗的专辑 / 歌手 / 歌单检索 */
+async function searchKugouMedia(query, type, page) {
+    const url =
+        type === 'album'
+            ? KG_ALBUM_SEARCH_API
+            : type === 'artist'
+                ? KG_SINGER_SEARCH_API
+                : KG_SPECIAL_SEARCH_API;
+    const data = await getJson(
+        url,
+        { keyword: query, page, pagesize: MEDIA_PAGE_SIZE },
+        { referer: 'https://www.kugou.com/' },
+    );
+    if (type === 'artist') {
+        return {
+            list: Array.isArray(data?.data) ? data.data : [],
+            total: Number(data?.data?.total) || 0,
+        };
+    }
+    return {
+        list: data?.data?.info || [],
+        total: Number(data?.data?.total) || 0,
+    };
+}
+
+/** 酷狗的歌手搜索只给 id 与名字，头像与简介要单独取 */
+async function fetchKgSingerProfile(singerid) {
+    const data = await getJson(
+        KG_SINGER_INFO_API,
+        { singerid: String(singerid) },
+        { referer: 'https://www.kugou.com/' },
+        8000,
+    ).catch(() => null);
+    const info = data?.data;
+    if (!info) {
+        return null;
+    }
+    return {
+        avatar: toKgImage(info.imgurl),
+        description: String(info.intro || info.profile || '').trim(),
+        worksNum: Number(info.songcount) || 0,
+    };
+}
+
+/**
+ * 专辑 / 歌手 / 歌单的检索。
+ *
+ * 顺序与歌曲检索一致：网易云官方 → QQ 音乐 → 酷狗，
+ * 第一个有结果的来源说了算，避免同一个平台在列表里出现两遍。
+ */
+async function searchMedia(query, page, type) {
+    const current = Math.max(1, Number(page) || 1);
+    const offset = (current - 1) * MEDIA_PAGE_SIZE;
+    const errors = [];
+
+    // 1. 网易云官方
+    try {
+        const result = await searchNeteaseMedia(
+            query,
+            type,
+            MEDIA_PAGE_SIZE,
+            offset,
+        );
+        if (result.data.length) {
+            return {
+                data: result.data,
+                isEnd: offset + result.data.length >= result.total,
+            };
+        }
+    } catch (e) {
+        errors.push(`网易云: ${e?.message || e}`);
+    }
+
+    // 2. QQ 音乐（只有专辑；歌手与歌单这两块它没有可用的接口）
+    if (type === 'album') {
+        try {
+            const list = await searchQqSmartbox(query, 'album');
+            const data = list.map((item) => toAlbumItem(item, 'qq')).filter(Boolean);
+            if (data.length) {
+                return { data, isEnd: true };
+            }
+        } catch (e) {
+            errors.push(`QQ音乐: ${e?.message || e}`);
+        }
+    }
+
+    // 3. 酷狗
+    try {
+        const result = await searchKugouMedia(query, type, current);
+        const mapper =
+            type === 'album'
+                ? toAlbumItem
+                : type === 'artist'
+                    ? toArtistItem
+                    : toSheetItem;
+        const data = result.list
+            .map((item) => mapper(item, 'kg'))
+            .filter(Boolean);
+        if (data.length) {
+            if (type === 'artist') {
+                // 补头像与简介：只补前几个，别把接口打太狠
+                await Promise.all(
+                    data.slice(0, 6).map(async (item) => {
+                        const profile = await fetchKgSingerProfile(
+                            parseSourceId(item.id).nativeId,
+                        );
+                        if (!profile) {
+                            return;
+                        }
+                        item.avatar = profile.avatar || item.avatar;
+                        item.artwork = profile.avatar || item.artwork;
+                        item.description = profile.description || item.description;
+                        item.worksNum = profile.worksNum || item.worksNum;
+                    }),
+                );
+            }
+            return {
+                data,
+                isEnd: offset + data.length >= result.total,
+            };
+        }
+    } catch (e) {
+        errors.push(`酷狗: ${e?.message || e}`);
+    }
+
+    if (errors.length) {
+        throw new Error(`搜索接口暂时不可用：${errors.join('; ')}`);
+    }
+    return { data: [], isEnd: true };
+}
+
+/** 专辑详情：按 id 前缀分发到对应平台 */
+async function fetchAlbumDetail(albumItem, page) {
+    const parsed = parseSourceId(albumItem?.id);
+    const current = Math.max(1, Number(page) || 1);
+
+    if (parsed.source === 'qq') {
+        const data = await getJson(
+            QQ_ALBUM_INFO_API,
+            { albummid: parsed.nativeId, format: 'json' },
+            { referer: 'https://y.qq.com/' },
+        );
+        const list = data?.data?.list || [];
+        const musicList = list.map(qqSongToMusicItem).filter(Boolean);
+        const sliced = paginate(musicList, current, MEDIA_DETAIL_PAGE_SIZE);
+        return {
+            albumItem: {
+                ...albumItem,
+                artwork: toHttps(data?.data?.pic || '') || albumItem?.artwork,
+                worksNum: musicList.length,
+            },
+            musicList: sliced.musicList,
+            isEnd: sliced.isEnd,
+        };
+    }
+
+    if (parsed.source === 'kg') {
+        const data = await getJson(
+            KG_ALBUM_SONG_API,
+            {
+                albumid: parsed.nativeId,
+                page: current,
+                pagesize: MEDIA_DETAIL_PAGE_SIZE,
+            },
+            { referer: 'https://www.kugou.com/' },
+        );
+        const list = data?.data?.info || [];
+        const musicList = list.map(kgSongToMusicItem).filter(Boolean);
+        const total = Number(data?.data?.total) || 0;
+        return {
+            albumItem: { ...albumItem, worksNum: musicList.length },
+            musicList,
+            isEnd:
+                current * MEDIA_DETAIL_PAGE_SIZE >= total ||
+                musicList.length < MEDIA_DETAIL_PAGE_SIZE,
+        };
+    }
+
+    // 网易云
+    const detail = await request(
+        '/api/album/' + encodeURIComponent(parsed.nativeId),
+    );
+    const album = detail?.album || {};
+    const musicList = (album.songs || []).map(toMusicItem).filter(Boolean);
+    const sliced = paginate(musicList, current, MEDIA_DETAIL_PAGE_SIZE);
+    return {
+        albumItem: { ...albumItem, ...(toAlbumItem(album, 'ne') || {}) },
+        musicList: sliced.musicList,
+        isEnd: sliced.isEnd,
+    };
+}
+
+/** 歌手页的作品：type 为 music 时是歌曲，为 album 时是专辑 */
+async function fetchArtistWorks(artistItem, page, type) {
+    const parsed = parseSourceId(artistItem?.id);
+    const current = Math.max(1, Number(page) || 1);
+
+    if (parsed.source === 'kg') {
+        if (type === 'album') {
+            // 酷狗没有歌手专辑列表接口
+            return { data: [], isEnd: true };
+        }
+        const data = await getJson(
+            KG_SINGER_SONG_API,
+            {
+                singerid: parsed.nativeId,
+                page: current,
+                pagesize: MEDIA_DETAIL_PAGE_SIZE,
+            },
+            { referer: 'https://www.kugou.com/' },
+        );
+        const list = data?.data?.info || [];
+        const total = Number(data?.data?.total) || 0;
+        const musicList = list.map(kgSongToMusicItem).filter(Boolean);
+        return {
+            data: musicList,
+            isEnd:
+                current * MEDIA_DETAIL_PAGE_SIZE >= total ||
+                musicList.length < MEDIA_DETAIL_PAGE_SIZE,
+        };
+    }
+
+    // 网易云
+    if (type === 'album') {
+        // 歌手的专辑走另一个接口，/api/artist/<id> 只给热门歌曲
+        const detail = await request(
+            '/api/artist/albums/' + encodeURIComponent(parsed.nativeId),
+            { limit: MEDIA_DETAIL_PAGE_SIZE, offset: (current - 1) * MEDIA_DETAIL_PAGE_SIZE },
+        );
+        const albums = (detail?.hotAlbums || [])
+            .map((item) => toAlbumItem(item, 'ne'))
+            .filter(Boolean);
+        return {
+            data: albums,
+            isEnd: detail?.more === false || albums.length < MEDIA_DETAIL_PAGE_SIZE,
+        };
+    }
+    const detail = await request(
+        '/api/artist/' + encodeURIComponent(parsed.nativeId),
+    );
+    // hotSongs 与 artist 平级，不在 artist 里面
+    const songs = (detail?.hotSongs || []).map(toMusicItem).filter(Boolean);
+    const sliced = paginate(songs, current, MEDIA_DETAIL_PAGE_SIZE);
+    return { data: sliced.musicList, isEnd: sliced.isEnd };
+}
+
+/** 歌单详情：按 id 前缀分发到对应平台 */
+async function fetchSheetDetail(sheetItem, page) {
+    const parsed = parseSourceId(sheetItem?.id);
+    const current = Math.max(1, Number(page) || 1);
+
+    if (parsed.source === 'kg') {
+        const data = await getJson(
+            KG_SPECIAL_SONG_API,
+            {
+                specialid: parsed.nativeId,
+                page: current,
+                pagesize: MEDIA_DETAIL_PAGE_SIZE,
+            },
+            { referer: 'https://www.kugou.com/' },
+        );
+        const list = data?.data?.info || [];
+        const total = Number(data?.data?.total) || 0;
+        const musicList = list.map(kgSongToMusicItem).filter(Boolean);
+        return {
+            sheetItem: {
+                ...sheetItem,
+                worksNum: total || musicList.length,
+            },
+            musicList,
+            isEnd:
+                current * MEDIA_DETAIL_PAGE_SIZE >= total ||
+                musicList.length < MEDIA_DETAIL_PAGE_SIZE,
+        };
+    }
+
+    // 网易云
+    const detail = await request('/api/playlist/detail', {
+        id: parsed.nativeId,
+    });
+    const playlist = detail?.result || detail?.playlist || {};
+    const musicList = (playlist.tracks || []).map(toMusicItem).filter(Boolean);
+    const sliced = paginate(musicList, current, MEDIA_DETAIL_PAGE_SIZE);
+    return {
+        sheetItem: { ...sheetItem, ...(toSheetItem(playlist, 'ne') || {}) },
+        musicList: sliced.musicList,
+        isEnd: sliced.isEnd,
+    };
+}
+
 module.exports = {
     platform: PLATFORM,
-    version: '1.7.0',
+    version: '1.8.0',
     author: 'MusicFree',
     description:
-        '完整版搜索：网易云 / QQ音乐 / 酷狗多源检索，只返回能整轨播放的歌曲，并可按歌名找出同一首歌的其他完整版本；唱卡拉OK 时还能找出伴奏与卡拉OK伴唱版本',
+        '完整版搜索：网易云 / QQ音乐 / 酷狗多源检索，只返回能整轨播放的歌曲，并可按歌名找出同一首歌的其他完整版本；唱卡拉OK 时还能找出伴奏与卡拉OK伴唱版本；专辑 / 歌手 / 歌单也能跨源检索',
     cacheControl: 'no-cache',
-    supportedSearchType: ['music'],
+    supportedSearchType: ['music', 'album', 'artist', 'sheet'],
     // 关联歌词时一并存下歌名与歌手，网易云没有歌词时能据此去别的平台找
     primaryKey: ['title', 'artist'],
     userVariables: [
@@ -2021,6 +2619,9 @@ module.exports = {
     ],
 
     async search(query, page, type) {
+        if (type === 'album' || type === 'artist' || type === 'sheet') {
+            return searchMedia(String(query ?? ''), page, type);
+        }
         if (type !== 'music') {
             return { isEnd: true, data: [] };
         }
@@ -2139,6 +2740,21 @@ module.exports = {
             isEnd: true,
             data: data.slice(0, ALTERNATIVE_LIMIT),
         };
+    },
+
+    /** 专辑详情：网易云 / QQ音乐 / 酷狗，按 id 前缀分发 */
+    async getAlbumInfo(albumItem, page) {
+        return fetchAlbumDetail(albumItem, page);
+    },
+
+    /** 歌手页的作品：type 为 music 时取歌曲，为 album 时取专辑 */
+    async getArtistWorks(artistItem, page, type) {
+        return fetchArtistWorks(artistItem, page, type);
+    },
+
+    /** 歌单详情：网易云 / 酷狗 */
+    async getMusicSheetInfo(sheetItem, page) {
+        return fetchSheetDetail(sheetItem, page);
     },
 
     async getMediaSource(musicItem, quality) {
