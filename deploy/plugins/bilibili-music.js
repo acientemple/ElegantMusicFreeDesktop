@@ -320,9 +320,85 @@ function toLrcTime(seconds) {
     return `[${String(minute).padStart(2, '0')}:${String(second).padStart(2, '0')}.${String(cent).padStart(2, '0')}]`;
 }
 
+/**
+ * 按关键词搜 B 站视频。
+ *
+ * 抽出来是为了让 `search`（普通检索）与 `getMusicAlternatives`（找同一首歌的
+ * 完整版）共用同一套签名与请求逻辑，不重复实现一遍 WBI 签名。
+ */
+async function searchVideos(keyword, page) {
+    const current = Math.max(1, Number(page) || 1);
+    const mixinKey = await getMixinKey();
+    const queryString = buildSignedQuery(
+        {
+            search_type: 'video',
+            keyword,
+            page: current,
+            page_size: SEARCH_PAGE_SIZE,
+            order: 'totalrank',
+            platform: 'pc',
+            web_location: 1430654,
+        },
+        mixinKey,
+    );
+    const data = await requestJson(
+        `https://api.bilibili.com/x/web-interface/wbi/search/type?${queryString}`,
+        {referer: 'https://search.bilibili.com/'},
+    );
+    if (!data) {
+        throw new Error('B 站搜索接口返回异常');
+    }
+    if (data.code !== 0) {
+        throw new Error(data.message || 'B 站搜索失败');
+    }
+    const result = data?.data?.result || [];
+    const total = Number(data?.data?.numResults || 0);
+    const totalPages = Number(data?.data?.numPages || 0);
+    const list = result.map(toMusicItem).filter(Boolean);
+    return {
+        list,
+        total,
+        isEnd:
+            list.length === 0 ||
+            (totalPages > 0
+                ? current >= totalPages
+                : current * SEARCH_PAGE_SIZE >= total),
+    };
+}
+
+/**
+ * 归一化歌名：去掉装饰性符号与空白，只留下能用来比对的字。
+ *
+ * B 站标题长这样：
+ * 【𝐇𝐢-𝐑𝐞𝐬无损音质】｜《反方向的钟》- 周杰伦 - '𝐌𝐕视听'
+ * 歌名是「反方向的钟」，两边归一化之后才能对上。
+ */
+function normalizeSongTitle(text) {
+    return String(text || '')
+        .toLowerCase()
+        .replace(/[【】《》（）()[\]<>「」『』“”"'｜|·・\-—_~!！?？,，。.、:：]/g, '')
+        .replace(/\s+/g, '');
+}
+
+/** 标题里有没有这首歌的歌名 */
+function titleMatchesSong(videoTitle, songTitle) {
+    const target = normalizeSongTitle(songTitle);
+    if (!target) {
+        return false;
+    }
+    // 太短的歌名容易误命中（「童年」会命中「童年回忆」），要求至少两个字
+    if (target.length < 2) {
+        return false;
+    }
+    return normalizeSongTitle(videoTitle).includes(target);
+}
+
+/** B 站上这类视频的时长下限：短于此的一律是片段，不算完整版候选 */
+const BILI_MIN_FULL_DURATION = 90;
+
 module.exports = {
     platform: PLATFORM,
-    version: '1.0.0',
+    version: '1.1.0',
     author: 'MusicFree',
     module: '搜索',
     defaultSearchType: 'music',
@@ -351,41 +427,49 @@ module.exports = {
         if (!keyword) {
             return {isEnd: true, data: []};
         }
-        const current = Math.max(1, Number(page) || 1);
-        const mixinKey = await getMixinKey();
-        const queryString = buildSignedQuery(
-            {
-                search_type: 'video',
-                keyword,
-                page: current,
-                page_size: SEARCH_PAGE_SIZE,
-                order: 'totalrank',
-                platform: 'pc',
-                web_location: 1430654,
-            },
-            mixinKey,
-        );
-        const data = await requestJson(
-            `https://api.bilibili.com/x/web-interface/wbi/search/type?${queryString}`,
-            {referer: 'https://search.bilibili.com/'},
-        );
-        if (!data) {
-            throw new Error('B 站搜索接口返回异常');
-        }
-        if (data.code !== 0) {
-            throw new Error(data.message || 'B 站搜索失败');
-        }
-        const result = data?.data?.result || [];
-        const total = Number(data?.data?.numResults || 0);
-        const totalPages = Number(data?.data?.numPages || 0);
-        const list = result.map(toMusicItem).filter(Boolean);
+        const {list, isEnd} = await searchVideos(keyword, page);
         return {
             data: list,
-            isEnd:
-                list.length === 0 ||
-                (totalPages > 0
-                    ? current >= totalPages
-                    : current * SEARCH_PAGE_SIZE >= total),
+            isEnd,
+        };
+    },
+
+    /**
+     * 找同一首歌的完整版。
+     *
+     * B 站是「各平台被 VIP 墙挡住时」的救命稻草：用户上传的无损音质、
+     * 完整版、官方 MV 往往比平台官方版本还全。
+     *
+     * 检索式用**歌名**而不是「歌名 + 歌手」：
+     * B 站标题里通常同时带歌名与歌手（`《反方向的钟》- 周杰伦`），
+     * 只用歌名反而更容易命中 —— 带歌手会把「翻唱」「钢琴版」「纯音乐」也一起
+     * 搜出来，还得再靠歌名过滤把它们剔掉。
+     */
+    async getMusicAlternatives(musicItem, page, keyword) {
+        const title = String(keyword ?? '').trim() || String(musicItem?.title || '').trim();
+        if (!title) {
+            throw new Error('缺少歌曲名');
+        }
+        const artist = String(musicItem?.artist || '').trim();
+        const current = Math.max(1, Number(page) || 1);
+
+        const {list} = await searchVideos(title, current);
+        const data = list
+            .filter((item) => titleMatchesSong(item.title, title))
+            // 本身就是片段的不算完整版候选
+            .filter((item) => Number(item.duration || 0) >= BILI_MIN_FULL_DURATION)
+            .map((item) => ({
+                ...item,
+                // B 站的 artist 是 UP 主名，不是歌手。
+                // 标题里出现了歌手名，才算「原唱版本」。
+                isOriginArtist: artist
+                    ? normalizeSongTitle(item.title).includes(normalizeSongTitle(artist))
+                    : false,
+            }));
+
+        return {
+            data,
+            isEnd: true,
         };
     },
 
@@ -394,6 +478,9 @@ module.exports = {
         if (!bvid) {
             throw new Error('缺少视频 BV 号');
         }
+        // 视频时长在取流之前就知道了：回传上去，应用层不用等浏览器把音频
+        // 播出来量才发现「这其实只有 30 秒」
+        const duration = Number(musicItem?.duration || 0);
         const {playInfo} = await fetchVideoPage(bvid);
         const dash = playInfo?.data?.dash;
         const streams = Array.isArray(dash?.audio) ? dash.audio.filter((s) => s && s.id) : [];
@@ -406,6 +493,7 @@ module.exports = {
                         'user-agent': USER_AGENT,
                         referer: 'https://www.bilibili.com/',
                     },
+                    ...(duration > 0 ? {duration} : {}),
                 };
             }
             throw new Error('该视频没有可用的音频流');
@@ -420,6 +508,7 @@ module.exports = {
                 'user-agent': USER_AGENT,
                 referer: 'https://www.bilibili.com/',
             },
+            ...(duration > 0 ? {duration} : {}),
         };
     },
 
