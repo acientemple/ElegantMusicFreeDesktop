@@ -137,6 +137,11 @@ html .music-bar-container .music-info-container .open-detail {
                 margin-left: 0;
             }
         }
+
+        /* 移动端搜索框已经占满，顶栏空白处没有意义，藏掉 */
+        & .header-blank {
+            display: none;
+        }
     }
 
     /* 详情页打开时把顶栏整个藏掉。

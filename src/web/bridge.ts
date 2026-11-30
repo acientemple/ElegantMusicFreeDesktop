@@ -591,6 +591,7 @@ export function installWebBridge() {
     // 窗口拖动/缩放：浏览器里不需要
     w["@shared/window-drag"] = {
         dragWindow: (): void => undefined,
+        moveWindow: (): void => undefined,
     };
     w["@shared/window-resize"] = {
         getWindowBounds: async (): Promise<any> => null,

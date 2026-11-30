@@ -98,6 +98,21 @@
     }
   }
 
+  /**
+   * 搜索框右边的空白处。
+   *
+   * 它填满 .left-part 与 .right-part 之间的空隙，
+   * 并且必须显式写成 no-drag：顶栏整体是 drag 区，
+   * 不排除掉的话这块收不到鼠标事件，当不了点击目标。
+   */
+  & .header-blank {
+    flex: 1;
+    align-self: stretch;
+    min-width: 16px;
+    -webkit-app-region: no-drag;
+    cursor: pointer;
+  }
+
   & .right-part {
     height: 100%;
     color: var(--headerTextColor);

@@ -113,6 +113,30 @@ class WindowDrag {
                 metadata.onDragEnd?.(position);
             }
         });
+
+        /**
+         * 按增量移动窗口。
+         *
+         * 主窗口是 frameless 的，标题栏靠 CSS 的 `-webkit-app-region: drag` 拖动，
+         * 而拖动区收不到鼠标事件 —— 想在那儿放点击目标就得自己实现拖动。
+         * Windows 上没有全局拖动的兜底（`injectHandler` 只在非 win32 生效），
+         * 所以这里提供按增量移动窗口的能力。
+         */
+        ipcMain.on("move-window", (_evt, delta) => {
+            const window = BrowserWindow.fromWebContents(_evt.sender);
+            if (!window || window.isDestroyed()) {
+                return;
+            }
+            if (!delta || !isFinite(delta.x) || !isFinite(delta.y)) {
+                return;
+            }
+            const bounds = window.getBounds();
+            window.setBounds({
+                ...bounds,
+                x: Math.round(bounds.x + delta.x),
+                y: Math.round(bounds.y + delta.y),
+            });
+        });
     }
 
     setWindowDraggable(window: BrowserWindow, options: IDragOptions): void {

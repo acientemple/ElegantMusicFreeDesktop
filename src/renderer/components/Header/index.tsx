@@ -14,6 +14,16 @@ import useAppConfig from "@/hooks/useAppConfig";
 import AppConfig from "@shared/app-config/renderer";
 import { appUtil, appWindowUtil } from "@shared/utils/renderer";
 import { musicDetailShownStore } from "@renderer/components/MusicDetail/store";
+import { getCurrentPanel, showPanel } from "@/renderer/components/Panel";
+import {
+    getNextPlayListJumpPosition,
+    requestPlayListJump,
+} from "@renderer/core/play-list-jump";
+import { isDragBeyondThreshold } from "@renderer/core/play-list-jump/pure";
+import { moveWindow } from "@shared/window-drag/renderer";
+
+/** 空白处：位移超过这个距离就算拖窗口，不算点击（px） */
+const BLANK_DRAG_THRESHOLD = 4;
 
 export default function AppHeader() {
     const navigate = useNavigate();
@@ -24,6 +34,25 @@ export default function AppHeader() {
     const isMiniMode = useAppConfig("private.minimode");
 
     const { t } = useTranslation();
+
+    /**
+     * 顶栏空白处的拖动会话。
+     *
+     * 这块区域原本是窗口拖动区（`-webkit-app-region: drag`），
+     * 而拖动区收不到鼠标事件 —— 想让它同时能当点击目标用，
+     * 就得自己实现拖动：位移超过阈值算拖动，没超过才算点击。
+     *
+     * 用 screenX/screenY 而不是 clientX/clientY：
+     * 窗口被自己移动之后 client 坐标会跟着变，
+     * 拿它算增量会跟窗口位移「追着跑」，窗口会飘。
+     */
+    const blankDragRef = useRef<{
+        startX: number;
+        startY: number;
+        lastX: number;
+        lastY: number;
+        dragging: boolean;
+    } | null>(null);
 
     if (!showSearchHistory) {
         isHistoryFocusRef.current = false;
@@ -40,6 +69,89 @@ export default function AppHeader() {
         musicDetailShownStore.setValue(false);
         addSearchHistory(keyword);
         setShowSearchHistory(false);
+    }
+
+    /**
+     * 在播放队列的开头与结尾之间切换。
+     *
+     * 队列面板没开着就顺手打开 —— 否则「定位到开头/结尾」无处可落。
+     */
+    function jumpToPlayListEdge() {
+        requestPlayListJump(getNextPlayListJumpPosition());
+        if (getCurrentPanel().type !== "PlayList") {
+            showPanel("PlayList", {
+                coverHeader: musicDetailShownStore.getValue(),
+            });
+        }
+    }
+
+    function onBlankPointerDown(e: React.PointerEvent<HTMLDivElement>) {
+        // 防止拖动时选中文本、防止拖到一半窗口失焦
+        e.preventDefault();
+        if (isWeb()) {
+            // 网页版没有窗口可拖，只留点击
+            return;
+        }
+        blankDragRef.current = {
+            startX: e.screenX,
+            startY: e.screenY,
+            lastX: e.screenX,
+            lastY: e.screenY,
+            dragging: false,
+        };
+        try {
+            // 捕获指针：鼠标拖到窗口外面时事件还是会继续送到这里
+            e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+            // 忽略
+        }
+    }
+
+    function onBlankPointerMove(e: React.PointerEvent<HTMLDivElement>) {
+        const session = blankDragRef.current;
+        if (!session) {
+            return;
+        }
+        if (!session.dragging) {
+            const dx = e.screenX - session.startX;
+            const dy = e.screenY - session.startY;
+            if (!isDragBeyondThreshold(dx, dy, BLANK_DRAG_THRESHOLD)) {
+                return;
+            }
+            session.dragging = true;
+        }
+        const deltaX = e.screenX - session.lastX;
+        const deltaY = e.screenY - session.lastY;
+        session.lastX = e.screenX;
+        session.lastY = e.screenY;
+        if (deltaX !== 0 || deltaY !== 0) {
+            moveWindow({ x: deltaX, y: deltaY });
+        }
+    }
+
+    function onBlankPointerUp(e: React.PointerEvent<HTMLDivElement>) {
+        const session = blankDragRef.current;
+        blankDragRef.current = null;
+        try {
+            e.currentTarget.releasePointerCapture(e.pointerId);
+        } catch {
+            // 忽略
+        }
+        if (session?.dragging) {
+            // 刚才是在拖窗口，不算点击
+            return;
+        }
+        jumpToPlayListEdge();
+    }
+
+    /** 手势被中断（窗口失焦等）：只收尾，不触发跳转 */
+    function onBlankPointerCancel(e: React.PointerEvent<HTMLDivElement>) {
+        blankDragRef.current = null;
+        try {
+            e.currentTarget.releasePointerCapture(e.pointerId);
+        } catch {
+            // 忽略
+        }
     }
 
     return (
@@ -95,6 +207,22 @@ export default function AppHeader() {
                     </Condition>
                 </div>
             </div>
+
+            {/**
+             * 搜索框右边的空白处。
+             *
+             * 以前这块是窗口拖动区的一部分（拖动区收不到鼠标事件），
+             * 现在改成点击目标：在播放队列的开头与结尾之间切换。
+             * 拖动窗口改由这里自己实现（见上面的拖动会话）。
+             */}
+            <div
+                className="header-blank"
+                title={t("app_header.play_list_jump")}
+                onPointerDown={onBlankPointerDown}
+                onPointerMove={onBlankPointerMove}
+                onPointerUp={onBlankPointerUp}
+                onPointerCancel={onBlankPointerCancel}
+            ></div>
 
             <div className="right-part">
                 <div
