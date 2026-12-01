@@ -292,7 +292,7 @@ function QualityBtn() {
                     ></SvgAsset>
                 </SwitchCase.Case>
                 <SwitchCase.Case case={"super"}>
-                    <SvgAsset title={t("music_quality_super")} iconName={"sq"}></SvgAsset>
+                    <SvgAsset title={t("media.music_quality_super")} iconName={"sq"}></SvgAsset>
                 </SwitchCase.Case>
             </SwitchCase.Switch>
         </div>
