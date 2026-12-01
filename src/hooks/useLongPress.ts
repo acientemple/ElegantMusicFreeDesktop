@@ -19,6 +19,14 @@ export interface ILongPressOptions {
      * 鼠标的右键已经有 contextmenu 事件了，再叠一层长按会让人多点一次。
      */
     touchOnly?: boolean;
+    /**
+     * 关掉就完全不接管手势（默认开启）。
+     *
+     * 用在「只有网页版需要长按」的场景：桌面版有原生右键菜单，
+     * 关掉之后连长按后浏览器补的那个 click 都不会被吃掉，
+     * 行为跟从前一模一样。
+     */
+    enabled?: boolean;
 }
 
 export interface ILongPressHandlers {
@@ -51,6 +59,7 @@ export function useLongPress(
         delay = DEFAULT_DELAY,
         moveTolerance = DEFAULT_MOVE_TOLERANCE,
         touchOnly = true,
+        enabled = true,
     } = options ?? {};
 
     const timerRef = useRef<ReturnType<typeof setTimeout>>();
@@ -59,6 +68,9 @@ export function useLongPress(
 
     const callbackRef = useRef(onLongPress);
     callbackRef.current = onLongPress;
+
+    const enabledRef = useRef(enabled);
+    enabledRef.current = enabled;
 
     const clear = useCallback(() => {
         if (timerRef.current) {
@@ -69,8 +81,56 @@ export function useLongPress(
 
     useEffect(() => clear, [clear]);
 
+    /**
+     * 长按之后浏览器补的那个 click，必须吃掉。
+     *
+     * 长按弹菜单是在**手指还按着**的时候发生的；手指一抬，浏览器会补一个
+     * click —— 这个 click 落在刚弹出来的菜单上（菜单正好盖在手指按的位置），
+     * 一路冒泡到 window，把菜单又关掉了。表现就是「菜单闪一下就没了」。
+     *
+     * 两条细节都是实测出来的（Chrome + CDP 真实触摸事件）：
+     *
+     * 1. 那个 click 的 target 是**菜单**，不是被长按的元素 ——
+     *    所以不能按「目标是不是长按的元素」来判断，要按「这是不是触摸派生的 click」。
+     * 2. 触摸结束后浏览器还会补一个兼容的 `mousedown`，它排在 click 前面 ——
+     *    所以重置标记只能挂在 `pointerdown` 上，用 `mousedown` 会把 click 漏出去。
+     */
+    useEffect(() => {
+        const onPointerDownCapture = () => {
+            // 新的按下落定：之前那个「待吞掉的 click」作废，
+            // 不然用户接下来点菜单项会被误吞
+            firedRef.current = false;
+        };
+        const onClickCapture = (e: MouseEvent) => {
+            if (!firedRef.current) {
+                return;
+            }
+            firedRef.current = false;
+            // 鼠标的 click 不关我们的事（长按只对触摸生效）。
+            // click 在浏览器里其实是 PointerEvent，DOM 类型里还写着 MouseEvent，
+            // 所以这里自己取一下。
+            const pointerType = (e as PointerEvent).pointerType;
+            if (pointerType === "mouse") {
+                return;
+            }
+            // 在捕获阶段就掐掉：事件根本到不了目标，
+            // 既不会误触发选中，也不会冒泡到 window 把菜单关掉
+            e.stopPropagation();
+            e.preventDefault();
+        };
+        document.addEventListener("pointerdown", onPointerDownCapture, true);
+        document.addEventListener("click", onClickCapture, true);
+        return () => {
+            document.removeEventListener("pointerdown", onPointerDownCapture, true);
+            document.removeEventListener("click", onClickCapture, true);
+        };
+    }, []);
+
     const onPointerDown = useCallback(
         (e: React.PointerEvent) => {
+            if (!enabledRef.current) {
+                return;
+            }
             if (touchOnly && e.pointerType !== "touch") {
                 return;
             }

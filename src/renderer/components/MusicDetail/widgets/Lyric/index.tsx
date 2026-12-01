@@ -18,6 +18,8 @@ import { useTranslation } from "react-i18next";
 import { useCurrentMusic, useLyric } from "@renderer/core/track-player/hooks";
 import trackPlayer from "@renderer/core/track-player";
 import { dialogUtil, fsUtil } from "@shared/utils/renderer";
+import { useLongPress } from "@/hooks/useLongPress";
+import { isWeb } from "@/renderer/utils/is-web";
 
 export default function Lyric() {
     const lyricContext = useLyric();
@@ -28,6 +30,34 @@ export default function Lyric() {
 
     const [fontSize, setFontSize] = useState<string | null>(
         getUserPreference("inlineLyricFontSize"),
+    );
+
+    /**
+     * 长按 = 触屏上的「右键」。
+     *
+     * 网页版（尤其是手机浏览器）没有原生右键菜单，
+     * 长按歌词区域 0.5 秒就弹出和桌面版一样的菜单，
+     * 里面就有「搜索歌词 / 智能歌词 / 听歌识曲」。
+     *
+     * 桌面版有原生右键，不用长按 —— `enabled: false` 关掉之后，
+     * 连长按后浏览器补的那个 click 都不会被吃掉，行为跟从前一模一样。
+     */
+    const longPress = useLongPress(
+        (e) => {
+            showCustomContextMenu({
+                x: e.clientX,
+                y: e.clientY,
+                width: 200,
+                height: 300,
+                component: (
+                    <LyricContextMenu
+                        setLyricFontSize={setFontSize}
+                        lyricParser={lyricParser}
+                    ></LyricContextMenu>
+                ),
+            });
+        },
+        { enabled: isWeb() },
     );
 
     const [showTranslation, setShowTranslation] =
@@ -83,6 +113,11 @@ export default function Lyric() {
                 className="lyric-container"
                 data-loading={lyricContext === null}
                 onContextMenu={(e) => {
+                    // 网页版要拦掉浏览器自带的右键菜单，
+                    // 不然两套菜单会同时冒出来
+                    if (isWeb()) {
+                        e.preventDefault();
+                    }
                     showCustomContextMenu({
                         x: e.clientX,
                         y: e.clientY,
@@ -96,6 +131,10 @@ export default function Lyric() {
                         ),
                     });
                 }}
+                onPointerDown={longPress.onPointerDown}
+                onPointerMove={longPress.onPointerMove}
+                onPointerUp={longPress.onPointerUp}
+                onPointerCancel={longPress.onPointerCancel}
                 style={
                     fontSize
                         ? {
