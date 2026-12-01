@@ -502,7 +502,7 @@ const server = http.createServer(async (req, res) => {
         /* 全局上下文：桌面版由主进程同步给渲染进程，Web 版走 HTTP */
         if (pathname === "/api/global-context" && req.method === "GET") {
             sendJson(res, {
-                appVersion: process.env.MUSICFREE_APP_VERSION || "0.0.8",
+                appVersion: process.env.MUSICFREE_APP_VERSION || __APP_VERSION__,
                 platform: "web",
                 workersPath: {},
                 appPath: {},
@@ -532,7 +532,7 @@ const server = http.createServer(async (req, res) => {
             sendJson(res, {
                 ok: true,
                 plugins: PluginManager.plugins.length,
-                version: process.env.MUSICFREE_APP_VERSION || "0.0.8",
+                version: process.env.MUSICFREE_APP_VERSION || __APP_VERSION__,
             });
             return;
         }

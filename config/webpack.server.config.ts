@@ -1,10 +1,14 @@
 import type { Configuration } from "webpack";
 import path from "path";
+import webpack from "webpack";
 
 import type IForkTsCheckerWebpackPlugin from "fork-ts-checker-webpack-plugin";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const ForkTsCheckerWebpackPlugin: typeof IForkTsCheckerWebpackPlugin = require("fork-ts-checker-webpack-plugin");
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const appPackageJson = require("../package.json") as { version: string };
 
 /** 这些模块在服务端被替身接管，不能走外部引用 */
 const aliasedModules = new Set(["electron", "electron-log/main", "electron-log/renderer"]);
@@ -101,6 +105,16 @@ export const serverConfig: Configuration = {
         __filename: false,
     },
     plugins: [
+        /**
+         * 把应用版本号编进产物。
+         *
+         * 服务端对外报告的版本号（`/api/health`、`/api/global-context`）
+         * 从此跟 `package.json` 一致，不用再手写一个会过期的字符串。
+         * 部署时仍可用 `MUSICFREE_APP_VERSION` 覆盖。
+         */
+        new webpack.DefinePlugin({
+            __APP_VERSION__: JSON.stringify(appPackageJson.version),
+        }),
         new ForkTsCheckerWebpackPlugin({
             logger: "webpack-infrastructure",
         }),

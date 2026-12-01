@@ -27,7 +27,7 @@ try {
 export const app = {
     isPackaged: false,
     name: "MusicFree",
-    getVersion: () => process.env.MUSICFREE_APP_VERSION || "0.0.8",
+    getVersion: () => process.env.MUSICFREE_APP_VERSION || __APP_VERSION__,
     getName: () => "MusicFree",
     getLocale: () => process.env.MUSICFREE_LOCALE || "zh-CN",
     getAppPath: () => dataDir,
