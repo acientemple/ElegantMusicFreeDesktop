@@ -1,5 +1,5 @@
 /**
- * 完整版搜索 —— 网易云音乐聚合插件
+ * 自由音乐 —— 网易云音乐聚合插件
  *
  * 解决的问题：网易云上不少歌曲是 VIP，不登录只能拿到 30 秒左右的试听片段。
  * 本插件做两件事：
@@ -7,7 +7,8 @@
  *   2. 提供 getMusicAlternatives，给应用内「搜索完整播放版本」入口用：
  *      按歌名/歌手搜出同一首歌的其他版本，同样只保留整轨可播的候选。
  *
- * 平台标识：完整版搜索
+ * 平台标识（数据键）：完整版搜索 —— 不能改，老歌单里的条目靠它取音源。
+ * 界面显示名：自由音乐（见下面的 displayName）。
  */
 
 const axios = require('axios');
@@ -2798,10 +2799,13 @@ async function fetchSheetDetail(sheetItem, page) {
 
 module.exports = {
     platform: PLATFORM,
-    version: '1.10.0',
+    // platform 是数据键，改名会让历史条目与用户变量配置失效，
+    // 所以显示名单独放在 displayName 上。
+    displayName: '自由音乐',
+    version: '1.11.0',
     author: 'MusicFree',
     description:
-        '完整版搜索：网易云 / QQ音乐 / 酷狗多源检索，只返回能整轨播放的歌曲，并可按歌名找出同一首歌的其他完整版本；唱卡拉OK 时还能找出伴奏与卡拉OK伴唱版本；专辑 / 歌手 / 歌单也是多源合并，网易云被风控挡住时仍有结果',
+        '自由音乐：网易云 / QQ音乐 / 酷狗多源检索，只返回能整轨播放的歌曲，并可按歌名找出同一首歌的其他完整版本；唱卡拉OK 时还能找出伴奏与卡拉OK伴唱版本；专辑 / 歌手 / 歌单也是多源合并，网易云被风控挡住时仍有结果',
     cacheControl: 'no-cache',
     supportedSearchType: ['music', 'album', 'artist', 'sheet'],
     // 关联歌词时一并存下歌名与歌手，网易云没有歌词时能据此去别的平台找
