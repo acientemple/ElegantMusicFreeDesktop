@@ -1,4 +1,4 @@
-# MusicFree 桌面版
+# MusicFree 桌面版 · 本地定制版
 
 > 本仓库是上游 [maotoumao/MusicFreeDesktop](https://github.com/maotoumao/MusicFreeDesktop) 的**本地定制版**，
 > 遵循同样的 AGPL 3.0 协议。仓库地址：https://github.com/acientemple/ElegantMusicFreeDesktop
@@ -9,151 +9,158 @@
 
 1. 打包、二次分发 **请保留代码出处**：https://github.com/maotoumao/MusicFree
 2. 请不要用于商业用途，合法合规使用代码；
-3. 如果开源协议变更，将在此 Github 仓库更新，不另行通知。
+3. 如果开源协议变更，将在此 Github 仓库更新，不另行通知
+
 ---
 
-## 简介
+## 这是什么
 
-一个插件化、定制化、无广告的免费音乐播放器。
-> 当前版本支持 Windows 和 macOS 和 Linux
+一个插件化、定制化、无广告的免费音乐播放器（Windows / macOS / Linux）。
+软件本身**不集成任何平台的任何音源** —— 搜索、播放、歌单导入等功能全部由插件提供，
+只要有对应插件，你就能用上这个软件。
 
-<img src="./src/assets/imgs/wechat_channel1.png" height="144px" title="微信公众号" style="display:inherit;"/>
+上游给的是一套「干净的播放器内核」，本仓库在它之上做了**大量本地定制**：
+让可视化能当屏保用、把播放链路上那些坑自动填平、给无边框窗口补上缩放手感，
+再加上一套能在 iPhone 上直接用的网页版。
 
+维护者：GitHub@[古楼亭(BaiduDock)](https://github.com/baidudock) ·
+仓库：https://github.com/acientemple/ElegantMusicFreeDesktop
 
-### 下载地址
+<p align="center">
+  <img src="./src/assets/imgs/wechat_channel1.png" height="144px" title="微信公众号" style="display:inherit;"/>
+</p>
 
+---
+
+## 相对上游做了哪些改进
+
+### 🎧 音乐可视化：从「一个小窗口」到「能当屏保用」
+
+上游的桌面版没有可视化。本仓库有一套**独立的置顶可视化窗口**，真实跟随正在播放的音频起伏
+（频域 256 个对数频段 + 时域 256 个采样点 + 节拍 + BPM），并且：
+
+- **16 种效果**：上游 WMP 的「条形与波浪 / 魔幻 / 其他」三组，外加变形线框、立体场景，
+  以及本仓库新增的脉冲冲击、穿梭隧道、万花筒、光带、极光、光芒四射；
+- **自由缩放**：拖窗口边缘即可改大小（最小 320×200），尺寸会被记住，下次打开还是这个大小；
+- **一键全屏**：全屏时画面**完全不透明** —— 铺的是主题背景色，不会透出桌面壁纸；
+- **原生右键菜单**：换效果、切三档尺寸（360×240 / 480×300 / 720×450）、全屏、关闭；
+- **沉浸细节**：全屏时鼠标静止 2 秒自动隐藏光标，缩放感应条一并隐藏；
+- 配色跟随当前主题，可锁定单个效果，也可以每首歌随机轮换。
+
+### 🎤 唱卡拉OK
+
+- **逐字歌词扫光**：插件拿不到词级时间戳时按行内字数均分生成伪逐字，扫光效果照样有；
+- **跟唱打分**：节奏、完整度、音高连贯性三项；
+- **人声与伴奏双轨混音**：伴奏候选逐个向插件询问、合并去重后由你挑选；
+- 双轨会各自漂移，混音器每 500ms 比一次进度，偏差超过 0.4 秒自动重新对齐。
+
+### 🎬 MV 播放与搜索
+
+搜索并播放歌曲对应的 MV，支持自定义检索词、MV 窗口内播放控制与视频下载（配套 `哔哩哔哩MV` 插件）。
+
+### 🔁 播放体验：把播放链路的坑自动填平
+
+- **完整版自动替换**：各平台给的常常是 30~60 秒的试听片段，播放前先看时长，
+  是片段就自动找同一首歌的完整版本替换掉；
+- **歌曲时长校正**：插件给的时长并不可靠（有用毫秒当秒的、有干脆不返回的）。
+  以实际播出来的音频长度为准做校正，偏差超过 2 秒即记录，**重启后依然有效**；
+- **歌曲信息编辑**：手动改标题 / 作者 / 专辑，只保存被改过的字段，原数据仍在插件那边；
+- **播放队列定位到歌单**：在播放队列或播放条上点歌，自动跳到它在所属歌单中的位置；
+- **音源失败回退**：确定坏了的源（403 / 404）记负缓存，下次播不再重复试探；
+  5xx、超时这类不确定的**不记**，避免 CDN 抖一下就误伤一堆好源。
+
+### 🪟 窗口：无边框窗口该有的手感
+
+- **自由缩放**：无边框窗口在 Windows 上没有系统缩放边框，本仓库自绘 8 条感应条，四边四角均可拖拽；
+- **窗口置顶**；
+- **桌面歌词**与**迷你模式**：两个独立的扩展窗口。
+
+### 📚 歌单与数据
+
+- **歌单导出 / 导入 JSON**：侧边栏可导出单张或全部歌单，也能从该文件导入（导入恒为追加，不会覆盖已有歌单）；
+- **备份与恢复**：支持本地文件与 **WebDAV** 备份；
+- **最近播放**。
+
+### ⌨️ 快捷键
+
+**22 条命令**，方向键就能控制播放（`空格` 播放/暂停、`↑`/`↓` 切歌、`←`/`→` 快退快进 5 秒、
+`Ctrl+←`/`Ctrl+→` 30 秒、`Ctrl+↑`/`Ctrl+↓` 音量、`M` 静音、`R` 循环模式、`L` 喜欢，
+以及搜完整版 / 搜 MV / 搜歌词等）。键位可自定义，本地与全局两套独立开关。
+
+### 🌐 网页版：浏览器里直接听，iPhone 当 App 用
+
+同一套渲染进程代码，另有一个**可在浏览器里跑的网页版**：
+
+- 可部署到公网（Render / Docker 均有现成配置），iPhone 用 Safari「添加到主屏幕」就能当本地 App 用；
+- 桌面版与网页版可互推歌单（桌面版本地 Dexie 存储，离线可用；启动时推一份到服务端）；
+- 网页版浮层自带**可视化**：三档尺寸 + 全屏；
+- 服务端内置插件中继与代理，避免海外 IP 触发平台风控。
+
+### 🧩 其它
+
+- **听歌识曲**（audd.io）、**歌词关联**（两首歌关联、共享/翻译歌词，LRU 缓存）；
+- **本地音乐库**、**下载器**、**智能歌词**；
+- **应用内更新** + **在线安装器**（约 2.3MB 的 stub 下载 payload 后解压安装）；
+- **3 套自建主题包**：`wmp-metal`（WMP 深色金属 + 琥珀橙）、`itunes-aqua`（iTunes 浅色银白 + 蓝）、
+  `midnight-vinyl`（近黑 + 暖金）。
+
+### 🛠 工程
+
+- **302 个单元测试**（`node:test`），纯逻辑一律抽成零依赖模块，保证能被直接加载测试；
+- **仓库约定自动校验**：三语 i18n key 必须一致、代码里引用的 key 必须存在、
+  每个 `pure.ts` 必须零依赖且配有同名 `pure.test.ts`；
+- 桌面端与网页端各自有部署前体检脚本。
+
+---
+
+## 插件仓库
+
+### 👉 [baidudock/ElegantMusic](https://github.com/baidudock/ElegantMusic)
+
+本仓库配套的插件仓库，收录了日常在用的音源与增强插件：
+
+| 插件 | 说明 |
+| --- | --- |
+| 哔哩哔哩音乐 | B 站音乐搜索与播放 |
+| 哔哩哔哩MV | B 站 MV 检索与下载 |
+| 免费音乐聚合 | 多来源聚合的免费音乐源 |
+| 完整版搜索 | 按歌名搜索完整版本（配合自动换完整版） |
+| 热门歌单 | 网易热门歌单 |
+| 把你的歌单带走 | 歌单迁移（作者 LengxiQwQ） |
+| 酷狗音乐 | 酷狗搜索与播放 |
+| 酷我音乐 | 酷我搜索与播放 |
+| QQ音乐 | QQ 音乐榜单与热门歌单 |
+| 音乐排行榜 | 各平台榜单分类浏览 |
+| 歌词聚合 | 多来源歌词聚合 |
+
+插件协议与安卓版完全相同，详见[插件开发文档](https://musicfree.catcat.work/plugin/introduction.html)，
+也可参考[上游示例插件仓库](https://github.com/maotoumao/MusicFreePlugins)。
+
+## 下载地址
+
+- **本定制版**：见 [Releases](https://github.com/acientemple/ElegantMusicFreeDesktop/releases)，
+  资产名为 `MusicFree-<版本>-win32-x64-portable.zip`（便携版，解压即用）；
+
+  也可以走[在线安装器](https://github.com/acientemple/ElegantMusicFreeDesktop/releases)，安装时自动下载并解压。
 - **上游版本**（不含本地定制）：[飞书云文档](https://r0rvr854dd1.feishu.cn/drive/folder/IrVEfD67KlWZGkdqwjecLHFNnBb?from=from_copylink)
-- **本定制版**：暂未发布 Release，请按下方「启动项目」自行构建，或联系仓库维护者获取构建产物。
-
-## 特性
-
-- 插件化：本软件仅仅是一个播放器，本身**并不集成**任何平台的任何音源，所有的搜索、播放、歌单导入等功能全部基于**插件**。这也就意味着，**只要可以在互联网上搜索到的音源，只要有对应的插件，你都可以使用本软件进行搜索、播放等功能。** 关于插件的详细说明请参考 [安卓版 Readme 的插件部分](https://github.com/maotoumao/MusicFree#%E6%8F%92%E4%BB%B6)。
-
-- 插件支持的功能：搜索（音乐、专辑、作者、歌单）、播放、查看专辑、查看作者详细信息、导入单曲、导入歌单、获取歌词等。
-
-- 定制化：本软件可以通过主题包定义软件外观及背景，详见下方主题包一节。
-
-- 无广告：基于 AGPL3.0 协议开源，将会保持免费。
-
-- 隐私：软件所有数据存储在本地，本软件不会上传你的个人信息。
-
-## 本地定制功能
-
-在上游基础上增加了：
-
-- **MV 播放与搜索**：搜索并播放歌曲对应的 MV，支持自定义检索词、MV 窗口内播放控制与视频下载；
-- **唱卡拉OK**：逐字歌词扫光、跟唱打分（节奏 / 完整度 / 音高连贯性）、人声与伴奏双轨混音，伴奏候选可自行挑选；
-- **歌曲信息编辑与时长校正**：以音频文件真实长度为准自动校正时长，偏差超过 2 秒即记录，重启后依然有效；
-- **播放队列定位到歌单**：在播放队列中单击歌曲，自动跳到它在所属歌单中的位置；
-- **窗口置顶与自由缩放**：主窗口可始终置顶；无边框窗口自绘 8 条缩放感应条，四边四角均可拖拽；
-- **桌面歌词与迷你模式**：独立的桌面歌词窗口与迷你播放窗口；
-- **音乐可视化**：独立置顶窗口承载，真实跟随播放中的音频起伏（频域 + 时域 + 节拍），
-  内置 8 种效果覆盖 WMP 的「条形与波浪 / 魔幻 / 其他」三组，可锁定单个效果或每首歌随机轮换，
-  配色跟随当前主题。
-
-开发相关的约定、架构说明与构建发布流程见仓库里的 [`CLAUDE.md`](./CLAUDE.md)。
-
-## 插件
-
-插件协议和安卓版完全相同。
-
-[示例插件仓库](https://github.com/maotoumao/MusicFreePlugins)，你可以根据[插件开发文档](https://musicfree.catcat.work/plugin/introduction.html) 开发适配于任意音源的插件。
 
 ## 主题包
 
-主题包是一个文件夹，文件夹内必须包含两个文件：
+主题包是界面视觉层（**不是插件**）：一个文件夹，里面放 `index.css` + `config.json`，
+`index.css` 用 CSS 变量覆盖配色，`config.json` 里可以用 `iframes` 把任意网页作为动态背景。
 
 ```bash
-index.css
-config.json
+themepacks/
+└── wmp-metal/            # WMP 风格深色金属主题
+    ├── config.json       # 必须：元信息 + iframe 映射
+    ├── index.css         # 必须：CSS 变量覆盖 + 组件级覆盖
+    ├── iframes/
+    └── imgs/
 ```
 
-### index.css
-
-index.css 中可以覆盖界面中的任何样式。你可以通过定义 css 变量来完成大部分颜色的替换，也可以查看源代码，根据类名等覆盖样式。
-
-支持的 css 变量如下：
-
-``` css
-:root {
-  --primaryColor: #f17d34; // 主色调
-  --backgroundColor: #fdfdfd; // 背景色
-  --dividerColor: rgba(0, 0, 0, 0.1); // 分割线颜色
-  --listHoverColor: rgba(0, 0, 0, 0.05); // 列表悬浮颜色
-  --listActiveColor: rgba(0, 0, 0, 0.1); // 列表选中颜色
-  --textColor: #333333; // 主文本颜色
-  --maskColor: rgba(51, 51, 51, 0.2); // 遮罩层颜色
-  --shadowColor: rgba(0, 0, 0, 0.2); // 对话框等阴影颜色
-  /** --shadow:  // shadow属性 */
-  --placeholderColor: #f4f4f4; // 输入区背景颜色
-  --successColor: #08A34C; // 成功颜色
-  --dangerColor: #FC5F5F; // 危险颜色
-  --infoColor: #0A95C8; // 通知颜色
-  --headerTextColor: white; // 顶部文本颜色
-}
-```
-
-具体的例子可以参考 [暗黑模式](https://github.com/maotoumao/MusicFreeThemePacks/blob/master/darkmode/index.css)
-
-除了通过 css 定义常规样式外，也可以通过在 config.json 中定义 iframes 字段，用来把任意的 html 文件作为软件背景，这样可以实现一些单纯用 css 无法实现的效果。
-
-### config.json
-
-config.json 是一个配置文件。
-
-```json
-{
-    "name": "主题包的名称",
-    "preview": "#000000", // 预览图，支持颜色或图片；
-    "description": "描述文本",
-    "iframes": {
-        "app": "http://musicfree.catcat.work", // 整个软件的背景
-        "header": "", // 头部区域的背景
-        "body": "", // 侧边栏+主页面区域的背景
-        "side-bar": "", // 侧边栏区域的背景
-        "page": "", // 主页面区域的背景
-        "music-bar": "", // 底部音乐栏的背景
-
-    }
-}
-```
-
-如果需要指向本地的图片，可以通过 ```@/``` 表示主题包的路径；preview、iframes、以及 iframes 指向的 html 文件都会把 ```@/``` 替换为 ```主题包路径```。详情可参考 [樱花主题](https://github.com/maotoumao/MusicFreeThemePacks/tree/master/sakura)
-
-### 主题包示例
-
-示例仓库：https://github.com/maotoumao/MusicFreeThemePacks
-
-几个主题包效果截图：
-
-#### 暗黑模式
-[源代码](https://github.com/maotoumao/MusicFreeThemePacks/tree/master/darkmode)
-
-![暗黑模式](./.imgs/darkmode.png)
-
-#### 背景图片
-[源代码](https://github.com/maotoumao/MusicFreeThemePacks/tree/master/night-star)
-
-![背景图片](./.imgs/night-star.png)
-
-#### fliqlo
-[源代码](https://github.com/maotoumao/MusicFreeThemePacks/tree/master/fliqlo)
-
-![fliqlo](./.imgs/fliqlo.gif)
-
-#### 樱花
-[源代码](https://github.com/maotoumao/MusicFreeThemePacks/tree/master/sakura)
-
-![樱花](./.imgs/sakura.gif)
-
-#### 雨季
-[源代码](https://github.com/maotoumao/MusicFreeThemePacks/tree/master/rainy-season)
-
-![雨季](./.imgs/rainy-season.gif)
+变量清单、踩坑提醒与打包方法见 [`themepacks/README.md`](./themepacks/README.md)。
 
 ## 启动项目
-
-下载仓库代码之后，在根目录下执行：
 
 ```bash
 git clone https://github.com/acientemple/ElegantMusicFreeDesktop.git
@@ -172,19 +179,24 @@ npm run package
 
 本仓库用 GitHub Actions 自动发版，推 tag 即可：
 
-1. 改 `package.json` 里的 `version`（如 `0.0.9`），提交并推送；
-2. 打同名 tag 并推送：`git tag v0.0.9 && git push origin v0.0.9`。
+1. 改 `package.json` 里的 `version`，提交并推送；
+2. 打同名 tag 并推送：`git tag mf-v1.0.0-beta.6 && git push origin mf-v1.0.0-beta.6`。
+
+> tag 带 `mf-` 前缀是为了不和上游的 `v1.0.0-beta.N` 撞车。
 
 工作流会校验 tag 与 `package.json` 版本一致、构建 Windows 便携版、创建 GitHub Release
-（资产名 `MusicFree-<版本>-win32-x64-portable.zip`），并自动更新 `release/version.json` —— 
+（资产名 `MusicFree-<版本>-win32-x64-portable.zip`），并自动更新 `release/version.json` ——
 应用内「检查更新」读的就是这个文件。
+
+开发相关的约定、架构说明与构建发布流程见仓库里的 [`CLAUDE.md`](./CLAUDE.md)。
 
 ## 支持这个项目
 
-如果你喜欢这个项目，或者希望我可以持续维护下去，你可以通过以下任何一种方式支持我;)
+如果你喜欢这个项目，或者希望我能持续维护下去，可以通过以下任何一种方式支持；
 
 1. Star 这个项目，分享给你身边的人；
 2. 关注公众号【一只猫头猫】获取最新信息；
+3. 给仓库提 Issue、PR，或者直接反馈使用中遇到的问题。
 
 <img src="./src/assets/imgs/wechat_channel.jpg" height="160px" title="微信公众号" style="display:inherit;"/>
 
