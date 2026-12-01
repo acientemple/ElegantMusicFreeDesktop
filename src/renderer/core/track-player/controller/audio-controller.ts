@@ -1,17 +1,16 @@
 /**
  * 播放音乐
  */
-import { encodeUrlHeaders } from "@/common/normalize-util";
 import albumImg from "@/assets/imgs/album-cover.jpg";
 import getUrlExt from "@/renderer/utils/get-url-ext";
 import Hls, { Events as HlsEvents, HlsConfig } from "hls.js";
 import { isSameMedia } from "@/common/media-util";
 import { PlayerState } from "@/common/constant";
-import ServiceManager from "@shared/service-manager/renderer";
 import ControllerBase from "@renderer/core/track-player/controller/controller-base";
 import { ErrorReason } from "@renderer/core/track-player/enum";
 import Dexie from "dexie";
 import { IAudioController } from "@/types/audio-controller";
+import { resolveMediaUrl } from "@renderer/utils/media-url";
 import {
     clearMediaSessionMetadata,
     setMediaSessionMetadata,
@@ -396,45 +395,13 @@ class AudioController extends ControllerBase implements IAudioController {
 
 
         // 2. convert url and headers
-        let url = trackSource.url;
-        const urlObj = new URL(trackSource.url);
-        let headers: Record<string, any> | null = null;
-
-        // 2.1 convert user agent
-        if (trackSource.headers || trackSource.userAgent) {
-            headers = { ...(trackSource.headers ?? {}) };
-            if (trackSource.userAgent) {
-                headers["user-agent"] = trackSource.userAgent;
-            }
-        }
-
-        // 2.2 convert auth header
-        if (urlObj.username && urlObj.password) {
-            const authHeader = `Basic ${btoa(
-                `${decodeURIComponent(urlObj.username)}:${decodeURIComponent(
-                    urlObj.password,
-                )}`,
-            )}`;
-            urlObj.username = "";
-            urlObj.password = "";
-            headers = {
-                ...(headers || {}),
-                Authorization: authHeader,
-            };
-            url = urlObj.toString();
-        }
-
-        // 2.3 hack url with headers
-        if (headers) {
-            const forwardedUrl = ServiceManager.RequestForwarderService.forwardRequest(url, "GET", headers);
-            if (forwardedUrl) {
-                url = forwardedUrl;
-                headers = null;
-            } else if (!headers["Authorization"]) {
-                url = encodeUrlHeaders(url, headers);
-                headers = null;
-            }
-        }
+        //    改写逻辑与探测（source-fallback）共用同一个函数 ——
+        //    探测必须测「播放器真正会用的那个地址」，否则结论不成立
+        const { url, headers } = resolveMediaUrl(
+            trackSource.url,
+            trackSource.headers,
+            trackSource.userAgent,
+        );
 
         if (!url) {
             this.onError(ErrorReason.EmptyResource, new Error("url is empty"));

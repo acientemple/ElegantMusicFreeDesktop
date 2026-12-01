@@ -3,6 +3,7 @@ import shuffle from "lodash.shuffle";
 import {
     addSortProperty,
     getInternalData,
+    getMediaPrimaryKey,
     getQualityOrder,
     isSameMedia,
     sortByTimestampAndIndex,
@@ -48,6 +49,11 @@ import {
     markPreviewClip,
     replaceInSheets,
 } from "@renderer/core/music-full-version";
+import {
+    findPlayableSource,
+    shouldReplaceQueueItem,
+} from "@renderer/core/source-fallback";
+import isLocalMusic from "@renderer/utils/is-local-music";
 import { i18n } from "@/shared/i18n/renderer";
 import { toast } from "react-toastify";
 import {
@@ -182,6 +188,17 @@ class TrackPlayer {
     private playBlocked = false;
     /** 换源次数上限 */
     private static readonly MAX_SOURCE_RECOVERY = 2;
+    /**
+     * 「源播不出来 → 找别的源」的尝试次数上限。
+     *
+     * 换源本身也有失败的时候（新源也可能坏），
+     * 不设上限的话会变成「A 换 B，B 换 A」无限循环。
+     */
+    private static readonly MAX_SOURCE_FALLBACK = 3;
+    /** 这一首歌已经换过几次源了 */
+    private sourceFallbackCount = 0;
+    /** 这一首歌换源时试过的条目（平台@id），避免来回换 */
+    private triedFallbackItems = new Set<string>();
 
     private ee: EventEmitter<InternalPlayerEvents>;
 
@@ -293,6 +310,19 @@ class TrackPlayer {
         };
 
         audioController.onError = async (type, reason) => {
+            /**
+             * 源播不出来（403/404/签名过期/防盗链）时，
+             * 先找个别能播的源顶上 —— 别的平台上很可能有同一首歌且能播。
+             *
+             * 找得到就静默切过去，用户什么都不知道；
+             * 找不到才走原来的「播放失败 → 跳过下一首」。
+             */
+            const switched = await this.switchToPlayableSource(
+                audioController.musicItem,
+            );
+            if (switched) {
+                return;
+            }
             this.ee.emit(PlayerEvents.Error, audioController.musicItem, reason);
         };
 
@@ -547,14 +577,27 @@ class TrackPlayer {
 
     /**
      * 用新条目替换队列里的旧条目，保持原位置，并播放替换后的条目
+     *
+     * @param options.mediaSource 已经取好的源。给了就不重新取 ——
+     *   「换源」那条链路已经探测过这个源了，再取一遍既慢又可能拿到另一个地址。
      * @returns 队列里是否存在并替换了旧条目
      */
     public async replaceMusic(
         oldItem: IMusic.IMusicItem,
         newItem: IMusic.IMusicItem,
-        options: { play?: boolean; restartFromStart?: boolean } = {},
+        options: {
+            play?: boolean;
+            restartFromStart?: boolean;
+            mediaSource?: IPlugin.IMediaSourceResult;
+            quality?: IMusic.IQualityKey;
+        } = {},
     ) {
-        const { play = true, restartFromStart = true } = options;
+        const {
+            play = true,
+            restartFromStart = true,
+            mediaSource,
+            quality,
+        } = options;
         const queue = this.musicQueue;
         // indexMap 是覆盖式的，重复条目只会命中最后一个，这里必须按数组下标找
         const indexes: number[] = [];
@@ -588,11 +631,22 @@ class TrackPlayer {
             this.setCurrentMusic(newQueue[targetIndex]);
         }
         if (play) {
-            await this.playIndex(targetIndex, {
-                // 换了音源，必须强制刷新，否则会走同曲短路分支只 seek 不换源
-                refreshSource: true,
-                seekTo: restartFromStart ? 0 : undefined,
-            });
+            if (mediaSource) {
+                // 源已经取好并探测过了，直接用
+                if (quality) {
+                    this.setCurrentQuality(quality);
+                }
+                this.setTrack(mediaSource, newQueue[targetIndex], {
+                    seekTo: restartFromStart ? 0 : undefined,
+                    autoPlay: true,
+                });
+            } else {
+                await this.playIndex(targetIndex, {
+                    // 换了音源，必须强制刷新，否则会走同曲短路分支只 seek 不换源
+                    refreshSource: true,
+                    seekTo: restartFromStart ? 0 : undefined,
+                });
+            }
         }
         return true;
     }
@@ -1051,7 +1105,15 @@ class TrackPlayer {
             return;
         }
         if (this.sourceRecoveryCount >= TrackPlayer.MAX_SOURCE_RECOVERY) {
-            // 换了这么多次还是断，只能按播放失败处理（按配置跳过或停下）
+            /**
+             * 同一个源重取几次还是断 —— 换一条源试试。
+             *
+             * 换源也失败才真的算「播放失败」（按配置跳过或停下）。
+             */
+            const switched = await this.switchToPlayableSource(musicItem);
+            if (switched) {
+                return;
+            }
             this.ee.emit(
                 PlayerEvents.Error,
                 musicItem,
@@ -1082,6 +1144,85 @@ class TrackPlayer {
         }
     }
 
+    /**
+     * 当前源播不出来时，找一个能播的源顶上。
+     *
+     * 降级阶梯（从快到慢）：
+     *   1. 同平台换音质 / 重新取一次源（1~2 个 RTT）
+     *   2. 本地歌单里同一首歌的其它条目（本地查询 + 1 个 RTT）
+     *   3. 跨平台搜索（2~5 个 RTT）
+     *
+     * 每一层都先「探测」再采用 —— 探测只要 1 个 RTT，
+     * 而直接试播要 3~10 秒（详见 source-fallback 模块的注释）。
+     *
+     * @returns 换成了别的源就返回 true；实在找不到返回 false
+     */
+    private async switchToPlayableSource(
+        musicItem?: IMusic.IMusicItem | null,
+    ): Promise<boolean> {
+        if (!musicItem || !this.isCurrentMusic(musicItem)) {
+            return false;
+        }
+        // 本地音乐没有「别的源」可换 —— 它就在本地文件里
+        if (isLocalMusic(musicItem)) {
+            return false;
+        }
+        if (this.sourceFallbackCount >= TrackPlayer.MAX_SOURCE_FALLBACK) {
+            return false;
+        }
+        this.sourceFallbackCount++;
+        this.triedFallbackItems.add(getMediaPrimaryKey(musicItem));
+
+        const position = this.progress.currentTime || 0;
+        try {
+            const result = await findPlayableSource(musicItem, {
+                triedItemKeys: [...this.triedFallbackItems],
+                currentQuality: this.currentQuality,
+            });
+            if (!result) {
+                return false;
+            }
+            // 检索期间用户可能已经切歌了
+            if (!this.isCurrentMusic(musicItem)) {
+                return false;
+            }
+
+            this.triedFallbackItems.add(getMediaPrimaryKey(result.musicItem));
+
+            if (shouldReplaceQueueItem(musicItem, result.musicItem)) {
+                /**
+                 * 换成了别的平台的版本：队列里的条目也要换 ——
+                 * 否则队列里留着一个播不了的条目，用户点「下一首」还会撞上它。
+                 *
+                 * 歌单不动（用户收藏的是「这首歌」，不是「这个平台的这个版本」）。
+                 */
+                await this.replaceMusic(musicItem, result.musicItem, {
+                    play: false,
+                    mediaSource: result.mediaSource,
+                    quality: result.quality,
+                });
+            }
+
+            this.setCurrentQuality(result.quality);
+            this.setTrack(result.mediaSource, result.musicItem, {
+                seekTo: position,
+                autoPlay: true,
+            });
+            toast.info(
+                i18n.t("playback.source_switched", {
+                    platform:
+                        PluginManager.getPluginDisplayName(
+                            result.musicItem.platform,
+                        ) ?? result.musicItem.platform,
+                }),
+            );
+            return true;
+        } catch (e) {
+            console.log(e);
+            return false;
+        }
+    }
+
     // 只读数据的设置
     private setCurrentMusic(musicItem: IMusic.IMusicItem | null) {
         if (!this.isCurrentMusic(musicItem)) {
@@ -1091,6 +1232,9 @@ class TrackPlayer {
             this.setCurrentLyric(null);
             // 换歌了，之前的中断计数作废
             this.sourceRecoveryCount = 0;
+            // 换歌了，换源的计数与「试过哪些」也要作废
+            this.sourceFallbackCount = 0;
+            this.triedFallbackItems.clear();
 
             if (musicItem) {
                 setUserPreference("currentMusic", musicItem);

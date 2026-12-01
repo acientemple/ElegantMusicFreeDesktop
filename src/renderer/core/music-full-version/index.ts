@@ -122,6 +122,42 @@ export function isPreviewClip(
 }
 
 /**
+ * 跨平台搜同一首歌的其它条目（不带任何过滤）。
+ *
+ * 「找完整版」与「换源」两条链路都要用它 —— 单独抽出来免得各写一份插件池逻辑。
+ *
+ * @returns items 所有插件返回的条目（合并后）；conclusive 这次检索算不算「查完了」
+ */
+export async function searchAlternativeItems(
+    musicItem: IMusic.IMusicItem,
+): Promise<{ items: IMusic.IMusicItem[]; conclusive: boolean }> {
+    const plugins = PluginManager.getSupportedPlugin("getMusicAlternatives");
+    if (!plugins.length) {
+        return { items: [], conclusive: true };
+    }
+
+    const requests = plugins.map((plugin) => () =>
+        PluginManager.callPluginDelegateMethod(
+            { platform: plugin.platform, hash: plugin.hash },
+            "getMusicAlternatives",
+            musicItem,
+            1,
+        ),
+    );
+
+    // 每个插件单独兜底：慢插件按「没搜到」处理，不拖累其它插件的结果
+    const results = await searchWithPerPluginTimeout<IMusic.IMusicItem>(
+        requests,
+        getPluginSearchTimeout(),
+    );
+    const merged: IMusic.IMusicItem[] = [];
+    for (const result of results) {
+        merged.push(...result.data);
+    }
+    return { items: merged, conclusive: isSearchConclusive(results) };
+}
+
+/**
  * 找出这首歌的完整版。
  *
  * @param measuredDuration 已测到的音频长度（秒），有的话一并作为判定依据
@@ -157,31 +193,14 @@ export async function findFullVersion(
         return null;
     }
 
-    const requests = plugins.map((plugin) => () =>
-        PluginManager.callPluginDelegateMethod(
-            { platform: plugin.platform, hash: plugin.hash },
-            "getMusicAlternatives",
-            musicItem,
-            1,
-        ),
-    );
-
-    // 每个插件单独兜底：慢插件按「没搜到」处理，不拖累其它插件的结果
-    const results = await searchWithPerPluginTimeout<IMusic.IMusicItem>(
-        requests,
-        getPluginSearchTimeout(),
-    );
-    const merged: IMusic.IMusicItem[] = [];
-    for (const result of results) {
-        merged.push(...result.data);
-    }
+    const { items: merged, conclusive } = await searchAlternativeItems(musicItem);
 
     /**
      * 查完了才记「已查过、没有完整版」。
      * 有插件超时、或所有插件都报错，说明这次检索并不完整 ——
      * 这时候不记，下次播放还会再试，不会因为一次运气不好就把这首歌拉黑。
      */
-    if (isSearchConclusive(results)) {
+    if (conclusive) {
         searchedKeys.add(key);
     }
 
