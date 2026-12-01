@@ -16,10 +16,9 @@ import {
     type ILibrarySnapshot,
     fromSnapshot,
 } from "@/common/library-format";
-import { getJson, postJson } from "@/common/http-request";
+import { getJson } from "@/common/http-request";
 import { getMediaPrimaryKey } from "@/common/media-util";
 import MusicSheet from "@renderer/core/music-sheet";
-import { exportLibrarySnapshot } from "@renderer/core/music-sheet/backend/dexie";
 import defaultSheet from "@renderer/core/music-sheet/common/default-sheet";
 
 export interface IImportFromServerResult {
@@ -76,39 +75,6 @@ export async function fetchServerLibraryStatus(): Promise<{
     return await getJson("/api/library/status");
 }
 
-/**
- * 把本地的歌单推回服务端。
- *
- * 服务端在 Render 免费层**没有持久磁盘**：每次重新部署 `/data` 都会被清空，
- * 那份共享库就没了。桌面版启动时会推一次救回来，但只用网页版的用户没人救。
- *
- * 所以网页版也推：服务端是空的就把本地推回去。
- *
- * 用的是 merge 模式（服务端已有的歌单优先，不覆盖）——
- * 不会因为网页版的数据比较旧就把服务端的好数据盖掉。
- */
-export async function pushLibraryToServer(): Promise<{
-    pushed: boolean;
-    reason?: string;
-}> {
-    try {
-        const snapshot = await exportLibrarySnapshot();
-        const musicCount = snapshot.musicStore?.length ?? 0;
-        if (!snapshot.sheets?.length || !musicCount) {
-            // 本地没东西可推，推上去也是空的
-            return { pushed: false, reason: "no-local-data" };
-        }
-        await postJson("/api/library/import", {
-            snapshot,
-            mode: "merge",
-            source: "web",
-        });
-        return { pushed: true };
-    } catch (e) {
-        console.log("[web] 推送歌单到服务端失败", e);
-        return { pushed: false, reason: "error" };
-    }
-}
 
 /**
  * 把服务端的歌单导入到浏览器本地。

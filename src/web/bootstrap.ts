@@ -6,7 +6,7 @@
  * - 没有本地音乐（要扫磁盘）、没有下载器（要写磁盘）
  * - 没有拖放导入本地文件
  * - 歌单存在浏览器的 IndexedDB 里（复用桌面版的 Dexie 实现），
- *   第一次启动会从服务端拉一次（换设备时本地是空的）
+ *   启动时跟服务端对一次账：服务端比本地新就导入（换设备时本地是空的）
  *
  * 其余（播放器、插件、歌词、快捷键、命令表）与桌面版共用同一份实现。
  */
@@ -33,7 +33,6 @@ import { initVisualizationOverlay } from "@renderer/core/visualization/overlay-s
 import {
     fetchServerLibraryStatus,
     importLibraryFromServer,
-    pushLibraryToServer,
 } from "./import-from-server";
 import { decideSyncAction } from "./sync/pure";
 import { setupAudioUnlock } from "./audio-unlock";
@@ -55,7 +54,7 @@ export default async function () {
     ]);
 
     // 歌单存在浏览器的 IndexedDB 里。跟服务端对一次账：
-    // 服务端更新了就导入，服务端空了就把本地的推回去（它没有持久盘）。
+    // 服务端更新了就导入（网页版对服务端只读，写权限留给桌面版）。
     await syncLibraryWithServer();
 
     await setupI18n();
@@ -112,22 +111,16 @@ function writeLastSyncedVersion(version: number | null) {
     localStorage.setItem(SERVER_SYNC_VERSION_KEY, String(version));
 }
 
-/** 本地一共有多少首歌 */
-function countLocalMusic(): number {
-    return MusicSheet.frontend
-        .getAllSheets()
-        .reduce((sum, sheet) => sum + (sheet.musicList?.length ?? 0), 0);
-}
-
 /**
  * 启动时跟服务端对一次账。
  *
- * 服务端那份共享库在 Render 免费层**没有持久磁盘**（每次重新部署都被清空），
- * 网页版的歌单在浏览器的 IndexedDB 里 —— 两边是互为备份的关系。
- *
- * 所以：
+ * 网页版对服务端**只读不写**：
  * - 服务端有歌单、且比我们上次同步时更新 → 导入
- * - 服务端是空的（比如刚被部署清空）→ 把本地推回去
+ * - 服务端是空的（刚被部署清空、或桌面版还没推过）→ 不动，等桌面版推上来
+ *
+ * 写权限留给桌面版（它是主副本）：
+ * 桌面版启动时会自动推一次（落到空库 = 全量恢复），
+ * 设置页的「推送到服务端」按钮则是 overwrite（以本地为准）。
  *
  * 判定逻辑在 `sync/pure.ts`（纯函数，有单测）。
  */
@@ -140,22 +133,7 @@ async function syncLibraryWithServer() {
             serverEmpty,
             serverUpdatedAt: serverEmpty ? null : (status?.updatedAt ?? null),
             lastSyncedUpdatedAt: readLastSyncedVersion(),
-            localMusicCount: countLocalMusic(),
         });
-
-        if (action === "push") {
-            const result = await pushLibraryToServer();
-            if (result.pushed) {
-                /**
-                 * 回推之后服务端的版本号变了，重新取一次记下来 ——
-                 * 不然下次打开会白导一次（导的还是自己的数据）。
-                 */
-                const after = await fetchServerLibraryStatus();
-                writeLastSyncedVersion(after?.updatedAt ?? null);
-                console.log("[web] 服务端没有歌单，已把本地歌单推回去");
-            }
-            return;
-        }
 
         if (action === "import") {
             const result = await importLibraryFromServer();
