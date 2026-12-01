@@ -20,6 +20,8 @@ MusicFree Desktop —— Electron + React 18 + TypeScript 的插件化音乐播�
 - Test:         `npm test`（`node:test`，无需构建）
 - Lint:         `npm run lint`（`eslint ./src --fix`，**会自动改代码**）
 - Typecheck:    `npx tsc --noEmit`（package.json 里没有 typecheck 脚本）
+- Conventions:  `npm run verify:conventions`（三语 key 一致性 + pure 模块零依赖检查）
+- Desktop smoke:`npm run verify:desktop`（CDP 连桌面版跑真实鼠标交互，需先 package+deploy）
 
 ## 部署到便携版
 
@@ -75,6 +77,11 @@ npm run deploy:portable            # 部署到 release/portable，可传目标�
 - 覆盖范围仅限纯逻辑（歌单备份解析、播放器 seek、可视化频谱/节拍/主题色）；
   **UI / IPC / 播放链路无测试**，只能 `npm start` 手动验证
 - 提交前跑 `npx tsc --noEmit`：webpack 用 `fork-ts-checker`，类型错误不一定会让打包失败
+- **加新功能时的防回归三层防线**（详见 `docs/architecture/feature-guardrails.md`）：
+  1. 判定逻辑下沉到零依赖纯模块 `xxx.pure.ts` + 同名 `xxx.pure.test.ts`
+  2. `npm run verify:conventions` —— 机械检查三语 key 一致、pure 模块零依赖
+  3. `npm run verify:desktop` —— CDP 连桌面版跑真实鼠标交互
+  单元测试管不到 UI / IPC / 播放链路，改共享组件（`MusicList`/`Header`/`Panel`）后务必跑第 3 条
 
 ## Commit & PR conventions
 
