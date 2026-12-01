@@ -517,6 +517,8 @@
     },
     "about": {
       "current_version": "當前版本：{{version}}",
+      "current_version_author": "目前版本作者：",
+      "repository": "倉庫地址：",
       "already_latest": "已是最新版本！",
       "check_update": "檢查更新",
       "software_author": "軟件作者：",
