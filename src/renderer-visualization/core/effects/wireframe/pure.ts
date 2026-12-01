@@ -8,6 +8,10 @@
  * 效果本体在 `../wireframe.ts`，它只负责「调这里的数学 + 画线」。
  */
 
+import { clamp, sampleSpectrumProfile } from "../shared/pure.ts";
+
+export { sampleSpectrumProfile };
+
 /** 网格分辨率（顶点数） */
 export interface IGridSize {
     /** 纵深方向的行数（每行一个深度层） */
@@ -58,69 +62,16 @@ const GRID_DEPTH_RATIO = 2.2;
 const FOCAL_RATIO = 1.6;
 /** 地平线在画布高度的位置（0.66 = 偏上，远处收拢在上方） */
 const HORIZON_RATIO = 0.66;
-/** 低频在横向上占的比重（>1 表示低频更宽） */
-const SPECTRUM_BIAS = 1.6;
-
-function clamp(value: number, min: number, max: number): number {
-    if (value < min) {
-        return min;
-    }
-    if (value > max) {
-        return max;
-    }
-    return value;
-}
-
 /**
  * 按画布尺寸决定网格分辨率。
  *
- * 上限是硬约束：顶点 ≤ 640、边 ≤ 1280。
+ * 上限是硬约束：顶点 ≤ 1440、边 ≤ 2802。
  * 网页版是页内浮层，手机竖屏时画布又高又窄，不设上限会直接拖垮帧率。
  */
 export function resolveGridSize(width: number, height: number): IGridSize {
     const cols = clamp(Math.round(width / 12), 12, 48);
     const rows = clamp(Math.round(height / 10), 10, 30);
     return { rows, cols };
-}
-
-/**
- * 把频谱采样成「每列一个能量值」。
- *
- * - `frequency` 是 256 个**对数分布**的 bin（低频稀、高频密），
- *   所以横向位置用 `u^1.6` 偏置，让低频占更多宽度。
- * - 每个位置取左右各一个 bin 的最大值，避免采样点正好落在谷里。
- */
-export function sampleSpectrumProfile(
-    frequency: Uint8Array,
-    cols: number,
-    out?: Float32Array,
-): Float32Array {
-    const profile = out ?? new Float32Array(Math.max(0, cols));
-    if (cols <= 0 || !frequency || frequency.length === 0) {
-        return profile;
-    }
-
-    const binCount = frequency.length;
-    for (let col = 0; col < cols; col++) {
-        const u = cols > 1 ? col / (cols - 1) : 0;
-        const center = Math.min(
-            binCount - 1,
-            Math.floor(Math.pow(u, SPECTRUM_BIAS) * binCount),
-        );
-
-        let peak = 0;
-        for (let offset = -1; offset <= 1; offset++) {
-            const bin = center + offset;
-            if (bin >= 0 && bin < binCount) {
-                const value = frequency[bin];
-                if (value > peak) {
-                    peak = value;
-                }
-            }
-        }
-        profile[col] = peak / 255;
-    }
-    return profile;
 }
 
 /**

@@ -5,16 +5,8 @@ import {
     computeWireframeGeometry,
     createWireframeGeometry,
     resolveGridSize,
-    sampleSpectrumProfile,
     updateWireframeGeometry,
 } from "./pure.ts";
-
-/** 造一份只有指定 bin 有能量的频谱 */
-function makeSpectrum(binCount: number, peakBin: number, value: number) {
-    const frequency = new Uint8Array(binCount);
-    frequency[peakBin] = value;
-    return frequency;
-}
 
 /** 通用入参 */
 function baseOptions(overrides: Record<string, unknown> = {}) {
@@ -52,48 +44,6 @@ test("网格分辨率有上下限，不会失控", () => {
     assert.ok(huge.cols <= 48 && huge.rows <= 30);
     // 顶点数上限 1440 —— 网页版是页内浮层，手机上也不能拖垮帧率
     assert.ok(huge.cols * huge.rows <= 1440);
-});
-
-/* ------------------------------------------------------------------ *
- * sampleSpectrumProfile
- * ------------------------------------------------------------------ */
-
-test("频谱采样返回每列一个 0..1 的能量", () => {
-    const frequency = makeSpectrum(256, 10, 255);
-    const profile = sampleSpectrumProfile(frequency, 16);
-    assert.equal(profile.length, 16);
-    for (const value of profile) {
-        assert.ok(value >= 0 && value <= 1);
-    }
-    assert.ok(Math.max(...profile) > 0.9);
-});
-
-test("低频落在横向偏左（u^1.6 偏置）", () => {
-    const frequency = makeSpectrum(256, 10, 255);
-    const profile = sampleSpectrumProfile(frequency, 16);
-    const peakColumn = profile.indexOf(Math.max(...profile));
-    assert.ok(peakColumn >= 0);
-    assert.ok(peakColumn < 8, "低频应当落在横向偏左");
-});
-
-test("频谱采样取邻域最大值，不会正好落在谷里", () => {
-    const frequency = new Uint8Array(256);
-    frequency[5] = 200;
-    const profile = sampleSpectrumProfile(frequency, 32);
-    const nonZero = [...profile].filter((v) => v > 0);
-    assert.ok(nonZero.length >= 1);
-    assert.ok(Math.max(...profile) > 0.7);
-});
-
-test("空频谱采样出全 0", () => {
-    const profile = sampleSpectrumProfile(new Uint8Array(0), 16);
-    assert.equal(profile.length, 16);
-    assert.ok([...profile].every((v) => v === 0));
-});
-
-test("频谱采样的列数为 0 时返回空数组", () => {
-    const profile = sampleSpectrumProfile(new Uint8Array(256), 0);
-    assert.equal(profile.length, 0);
 });
 
 /* ------------------------------------------------------------------ *
