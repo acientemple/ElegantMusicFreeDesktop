@@ -231,7 +231,8 @@
   "playback": {
     "source_recovered": "Playback was interrupted, switched to another source and continued",
     "play_failed": "Playback failed",
-    "full_version_replaced": "Switched to the full version automatically"
+    "full_version_replaced": "Switched to the full version automatically",
+    "source_switched": "The current source could not be played, switched to the {{platform}} source"
   },
   "modal": {
     "add_to_my_sheets": "Add to Playlist",
