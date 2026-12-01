@@ -39,6 +39,21 @@ export function withAlpha(color: string, alpha: number): string {
     return trimmed;
 }
 
+/**
+ * 给 HSL 颜色加透明度。
+ *
+ * `shiftHue` 的输出是 `hsl(...)`，而 `withAlpha` 只认 `#rgb` 与 `rgb()`，
+ * 碰上 `hsl()` 只会原样返回（等于没加透明度，渐变就不淡了）。
+ * 这里把 `hsl()` 转成 `hsla()`，其余格式回落到 `withAlpha`。
+ */
+export function withHueAlpha(color: string, alpha: number): string {
+    const trimmed = (color ?? "").trim();
+    if (trimmed.startsWith("hsl(") && !trimmed.startsWith("hsla(")) {
+        return trimmed.replace("hsl(", "hsla(").replace(")", `, ${alpha})`);
+    }
+    return withAlpha(color, alpha);
+}
+
 /** #rgb / #rrggbb → [r, g, b]；解析不了返回 null */
 function hexToRgb(color: string): [number, number, number] | null {
     const trimmed = (color ?? "").trim();
