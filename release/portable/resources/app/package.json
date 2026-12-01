@@ -18,6 +18,8 @@
     "build:web-server": "node scripts/build-web-server.js",
     "start:web": "node scripts/build-web.js && node scripts/build-web-server.js && node out/web-server/index.js",
     "verify:capture": "electron scripts/verify-visualization-capture.js",
+    "verify:conventions": "node scripts/verify-conventions.js",
+    "verify:desktop": "node scripts/verify-desktop-smoke.js",
     "verify:web-deploy": "node scripts/verify-web-deploy-layout.js",
     "verify:web-deploy:prod": "node scripts/verify-web-deploy-layout.js --prod-deps",
     "verify:web-deploy:build": "node scripts/verify-web-deploy-build.js",
