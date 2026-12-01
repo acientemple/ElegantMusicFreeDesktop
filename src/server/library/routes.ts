@@ -20,6 +20,13 @@ const PREFIX = "/api/library";
 
 export interface ILibraryRouteContext {
     store: LibraryStore;
+    /**
+     * 现在有没有桌面端连着服务端。
+     *
+     * 网页版据此决定：服务端歌单库空的时候，是等桌面端补推，
+     * 还是自己把本地那份推回去（桌面端不在线时的兜底）。
+     */
+    relayOnline?: () => boolean;
 }
 
 /**
@@ -51,6 +58,8 @@ export async function handleLibraryRequest(
                 musicCount: data.musicStore.length,
                 updatedAt: data.updatedAt,
                 source: data.source ?? null,
+                // 有没有桌面端连着：网页版据此决定要不要自己补推
+                desktopOnline: ctx.relayOnline?.() ?? false,
             });
             return true;
         }

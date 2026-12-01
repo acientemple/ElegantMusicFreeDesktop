@@ -6,7 +6,8 @@
  * - 没有本地音乐（要扫磁盘）、没有下载器（要写磁盘）
  * - 没有拖放导入本地文件
  * - 歌单存在浏览器的 IndexedDB 里（复用桌面版的 Dexie 实现），
- *   启动时跟服务端对一次账：服务端比本地新就导入（换设备时本地是空的）
+ *   启动时跟服务端对一次账：服务端比本地新就导入（换设备时本地是空的），
+ *   服务端是空的（重新部署被清掉了）且桌面端不在线时，把本地那份推回去
  *
  * 其余（播放器、插件、歌词、快捷键、命令表）与桌面版共用同一份实现。
  */
@@ -34,6 +35,7 @@ import {
     fetchServerLibraryStatus,
     importLibraryFromServer,
 } from "./import-from-server";
+import { pushLibraryToServer } from "./push-to-server";
 import { decideSyncAction } from "./sync/pure";
 import { setupAudioUnlock } from "./audio-unlock";
 
@@ -114,13 +116,16 @@ function writeLastSyncedVersion(version: number | null) {
 /**
  * 启动时跟服务端对一次账。
  *
- * 网页版对服务端**只读不写**：
- * - 服务端有歌单、且比我们上次同步时更新 → 导入
- * - 服务端是空的（刚被部署清空、或桌面版还没推过）→ 不动，等桌面版推上来
+ * 服务端那份共享库在 Render 免费层没有持久盘，重新部署就会被清空 ——
+ * 它只是个中转站，真正的数据在桌面版和浏览器的 IndexedDB 里。
+ * 所以这里有两条路：
  *
- * 写权限留给桌面版（它是主副本）：
- * 桌面版启动时会自动推一次（落到空库 = 全量恢复），
- * 设置页的「推送到服务端」按钮则是 overwrite（以本地为准）。
+ * - 服务端有歌单、且比我们上次同步时更新 → **导入**（换设备时本地是空的）
+ * - 服务端是空的、桌面端不在线、而本地有歌 → **推回去**（兜底）
+ * - 服务端是空的、桌面端在线 → 等桌面端补推（它是主副本，推的是最终版本）
+ *
+ * 网页版**平时对服务端只读**：服务端有东西的时候不写它，
+ * 免得网页版的旧数据挡住桌面版的更新。
  *
  * 判定逻辑在 `sync/pure.ts`（纯函数，有单测）。
  */
@@ -128,11 +133,17 @@ async function syncLibraryWithServer() {
     try {
         localStorage.removeItem(LEGACY_IMPORT_FLAG);
         const status = await fetchServerLibraryStatus();
-        const serverEmpty = !status?.initialized || !status.sheetCount;
+        // 服务端「空」的判据是「没有歌」：新装的客户端只有一张空的默认歌单，
+        // 拿它当有内容会让服务端以为歌单还在，从而不去恢复。
+        const serverEmpty =
+            !status?.initialized || !status.sheetCount || !status.musicCount;
+        const localSheets = MusicSheet.frontend.getAllSheets();
         const action = decideSyncAction({
             serverEmpty,
             serverUpdatedAt: serverEmpty ? null : (status?.updatedAt ?? null),
             lastSyncedUpdatedAt: readLastSyncedVersion(),
+            desktopOnline: !!status?.desktopOnline,
+            localHasData: localSheets.length > 0,
         });
 
         if (action === "import") {
@@ -143,6 +154,11 @@ async function syncLibraryWithServer() {
             console.log(
                 `[web] 已从服务端导入歌单：${result.sheets} 个歌单 / ${result.music} 首歌`,
             );
+        } else if (action === "push") {
+            const result = await pushLibraryToServer();
+            if (result.pushed) {
+                console.log("[web] 服务端歌单库是空的，已把本地歌单推回去");
+            }
         }
     } catch (e) {
         console.error("[web] 与服务端同步歌单失败", e);

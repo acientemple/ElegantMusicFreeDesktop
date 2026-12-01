@@ -256,6 +256,9 @@ const server = http.createServer(async (req, res) => {
 
         /* 插件调用中继（桌面端注册 / 领任务 / 回传结果） */
         const relayHandled = await handleRelayRequest(
+            {
+                libraryEmpty: () => libraryStore.isEmpty(),
+            },
             req,
             res,
             pathname,
@@ -267,7 +270,7 @@ const server = http.createServer(async (req, res) => {
 
         /* 歌单库 */
         const handled = await handleLibraryRequest(
-            { store: libraryStore },
+            { store: libraryStore, relayOnline: hasOnlineClient },
             req,
             res,
             pathname,

@@ -58,6 +58,20 @@ export class LibraryStore {
     }
 
     /**
+     * 库里有没有歌。
+     *
+     * 判据是「有没有歌」而不是「有没有歌单」：
+     * 新装的客户端只有一张空的默认歌单，
+     * 拿它当「有内容」会让服务端以为歌单还在，从而不去恢复。
+     *
+     * 轮询接口每 2 秒问一次，用 `snapshot()` 会把整份库深拷贝一遍
+     * （几千首歌时是 1MB 级别的复制），所以这里只读长度。
+     */
+    public isEmpty(): boolean {
+        return this.data.musicStore.length === 0;
+    }
+
+    /**
      * 读库。主文件坏了就退回备份，再不行就当空库（但会把坏文件留下来）。
      */
     public async load(): Promise<void> {

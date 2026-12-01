@@ -67,6 +67,16 @@ export interface IRelayTask {
     createdAt: number;
 }
 
+export interface IRelayRouteContext {
+    /**
+     * 服务端的歌单库是不是空的。
+     *
+     * 空 = 被重新部署清掉了（Render 免费层没有持久盘）。
+     * 桌面端轮询时看到这个标志，就把自己那份歌单补推上去。
+     */
+    libraryEmpty: () => boolean;
+}
+
 /** 待办 / 已完成的任务 */
 const tasks = new Map<string, IRelayTask>();
 
@@ -185,6 +195,7 @@ export async function relayPluginCall(
  * @returns 处理了返回 true，没处理返回 false
  */
 export async function handleRelayRequest(
+    ctx: IRelayRouteContext,
     req: http.IncomingMessage,
     res: http.ServerResponse,
     pathname: string,
@@ -221,15 +232,18 @@ export async function handleRelayRequest(
         }
         lastRegisterAt = Date.now();
         sweepTasks();
+        // 服务端歌单库空不空：Render 免费层重新部署会把 /data 清空，
+        // 桌面端看到这个标志就把本地歌单补推一份上来。
+        const libraryMissing = ctx.libraryEmpty?.() ?? false;
         for (const task of tasks.values()) {
             if (task.status === "pending") {
-                sendJson(res, { task });
+                sendJson(res, { task, libraryMissing });
                 return true;
             }
         }
-        // 没有任务：204，桌面端稍后再来
-        res.writeHead(204);
-        res.end();
+        // 没有任务。带标志就不能再用 204 了，改成 200 + JSON。
+        // 老版本桌面端拿到 { task: null } 会当成「没任务」，行为不变。
+        sendJson(res, { task: null, libraryMissing });
         return true;
     }
 

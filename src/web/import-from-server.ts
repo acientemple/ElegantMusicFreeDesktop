@@ -71,6 +71,8 @@ export async function fetchServerLibraryStatus(): Promise<{
      * 变了才需要重新导入（以前是一次性标记，推了新歌单也进不来）。
      */
     updatedAt: number;
+    /** 现在有没有桌面端连着服务端 */
+    desktopOnline?: boolean;
 }> {
     return await getJson("/api/library/status");
 }

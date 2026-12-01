@@ -23,7 +23,10 @@ import { getJson, postJson } from "@/common/http-request";
 import { delay } from "@/common/time-util";
 import AppConfig from "@shared/app-config/renderer";
 import PluginManager from "@shared/plugin-manager/renderer";
-import { getWebServerUrl } from "@renderer/core/web-sync";
+import {
+    getWebServerUrl,
+    pushLibraryToWebServer,
+} from "@renderer/core/web-sync";
 
 /** 服务端下发的任务 */
 interface IRelayTask {
@@ -34,7 +37,27 @@ interface IRelayTask {
     args: any[];
 }
 
+/** 轮询响应 */
+interface IRelayPollResponse {
+    task?: IRelayTask | null;
+    /**
+     * 服务端的歌单库是不是空的。
+     *
+     * Render 免费层没有持久盘，重新部署会把 /data 清空。
+     * 桌面端常开着的时候，它就是那个能补推的人。
+     */
+    libraryMissing?: boolean;
+}
+
 let started = false;
+
+/** 已经补推成功过了（同一轮运行里只补一次） */
+let libraryRestored = false;
+/** 上一次尝试补推的时间 */
+let lastLibraryPushAt = 0;
+
+/** 两次补推之间至少隔多久（毫秒） */
+const libraryPushInterval = 30 * 1000;
 
 /** 启动中继客户端 */
 export function setupWebRelay(): void {
@@ -68,9 +91,12 @@ async function run(): Promise<void> {
 
     for (;;) {
         try {
-            const payload = await getJson<{ task?: IRelayTask | null }>(
+            const payload = await getJson<IRelayPollResponse>(
                 `${url}/api/relay/poll?token=${encodeURIComponent(token)}`,
             );
+            if (payload?.libraryMissing) {
+                await restoreLibrary(url);
+            }
             const task = payload?.task;
             if (task) {
                 await execute(url, token, task);
@@ -78,10 +104,40 @@ async function run(): Promise<void> {
                 await delay(2000);
             }
         } catch (e) {
-            // 204 之外的异常：服务端休眠 / 网络不通 / 令牌不对
+            // 服务端休眠 / 网络不通 / 令牌不对
             await delay(5000);
         }
     }
+}
+
+/**
+ * 服务端的歌单库空了（被重新部署清掉了），把本地那份补推上去。
+ *
+ * 桌面版是主副本，所以用 overwrite：推上去的就是最终版本，
+ * 不会被服务端已有的旧数据挡住。
+ */
+async function restoreLibrary(url: string): Promise<void> {
+    if (libraryRestored) {
+        return;
+    }
+    const now = Date.now();
+    if (now - lastLibraryPushAt < libraryPushInterval) {
+        return;
+    }
+    lastLibraryPushAt = now;
+    const result = await pushLibraryToWebServer("overwrite", url);
+    if (!result.pushed) {
+        console.log("[web-relay] 补推歌单失败", result.reason);
+        return;
+    }
+    if (!result.musicAdded) {
+        // 本地一首歌都没有，推上去也是空的：别再反复试了
+        libraryRestored = true;
+        console.log("[web-relay] 本地没有歌，服务端那份也没法补");
+        return;
+    }
+    libraryRestored = true;
+    console.log("[web-relay] 服务端歌单库是空的，已补推本地歌单");
 }
 
 /** 执行一个任务并把结果回传服务端 */
