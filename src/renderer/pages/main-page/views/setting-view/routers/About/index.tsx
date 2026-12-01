@@ -44,7 +44,7 @@ export default function About() {
             </div>
 
             <div className="setting-row about-version">
-                {t("settings.about.software_author")}{" "}
+                {t("settings.about.upstream_software_author")}{" "}
                 <A href="https://github.com/maotoumao">Github@猫头猫</A>
                 <A href="https://space.bilibili.com/12866223">
                     bilibili@不想睡觉猫头猫
