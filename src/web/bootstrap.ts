@@ -33,7 +33,9 @@ import { initVisualizationOverlay } from "@renderer/core/visualization/overlay-s
 import {
     fetchServerLibraryStatus,
     importLibraryFromServer,
+    pushLibraryToServer,
 } from "./import-from-server";
+import { decideSyncAction } from "./sync/pure";
 import { setupAudioUnlock } from "./audio-unlock";
 
 setAutoFreeze(false);
@@ -52,9 +54,9 @@ export default async function () {
         setupMusicDuration(),
     ]);
 
-    // 歌单存在浏览器的 IndexedDB 里。换设备（比如从电脑换到 iPhone）时本地是空的，
-    // 第一次启动从服务端拉一次，之后靠标记不再重复。
-    await autoImportLibraryFromServer();
+    // 歌单存在浏览器的 IndexedDB 里。跟服务端对一次账：
+    // 服务端更新了就导入，服务端空了就把本地的推回去（它没有持久盘）。
+    await syncLibraryWithServer();
 
     await setupI18n();
     ThemePack.setupThemePacks();
@@ -84,39 +86,88 @@ export default async function () {
     }
 }
 
-/** 自动从服务端导入歌单的标记（导入过一次就不重复了） */
-const SERVER_IMPORT_FLAG = "musicfree-web.imported-from-server";
+/**
+ * 记着「上次同步时服务端的版本号」。
+ *
+ * 以前这里记的是一个布尔标记（导入过就不再导），
+ * 结果桌面版后来推的新歌单永远进不了网页版 ——
+ * 现在记版本号，服务端变过了才重新导入。
+ */
+const SERVER_SYNC_VERSION_KEY = "musicfree-web.server-library-version";
+
+/** 老版本用的一次性标记，留着只会挡路，清掉 */
+const LEGACY_IMPORT_FLAG = "musicfree-web.imported-from-server";
+
+function readLastSyncedVersion(): number | null {
+    const raw = localStorage.getItem(SERVER_SYNC_VERSION_KEY);
+    const parsed = raw ? Number(raw) : NaN;
+    return Number.isFinite(parsed) ? parsed : null;
+}
+
+function writeLastSyncedVersion(version: number | null) {
+    if (version === null) {
+        localStorage.removeItem(SERVER_SYNC_VERSION_KEY);
+        return;
+    }
+    localStorage.setItem(SERVER_SYNC_VERSION_KEY, String(version));
+}
+
+/** 本地一共有多少首歌 */
+function countLocalMusic(): number {
+    return MusicSheet.frontend
+        .getAllSheets()
+        .reduce((sum, sheet) => sum + (sheet.musicList?.length ?? 0), 0);
+}
 
 /**
- * 第一次启动时从服务端把歌单拉进本地。
+ * 启动时跟服务端对一次账。
  *
- * 歌单最终存在浏览器的 IndexedDB 里（这样服务端可以做成无状态的，
- * 部署到免费 PaaS 不用挂盘）。但换设备时本地是空的，
- * 服务端那份（从桌面版同步过去的）还在，得把它拉回来。
+ * 服务端那份共享库在 Render 免费层**没有持久磁盘**（每次重新部署都被清空），
+ * 网页版的歌单在浏览器的 IndexedDB 里 —— 两边是互为备份的关系。
  *
- * 只做一次，之后靠 localStorage 标记不再重复 ——
- * 用户想再导入可以用侧边栏里的「从服务器导入歌单」。
+ * 所以：
+ * - 服务端有歌单、且比我们上次同步时更新 → 导入
+ * - 服务端是空的（比如刚被部署清空）→ 把本地推回去
+ *
+ * 判定逻辑在 `sync/pure.ts`（纯函数，有单测）。
  */
-async function autoImportLibraryFromServer() {
+async function syncLibraryWithServer() {
     try {
-        if (localStorage.getItem(SERVER_IMPORT_FLAG)) {
-            return;
-        }
-        // 先探一下服务端有没有东西，别白拉一次
+        localStorage.removeItem(LEGACY_IMPORT_FLAG);
         const status = await fetchServerLibraryStatus();
-        if (!status?.initialized || !status.sheetCount) {
-            localStorage.setItem(SERVER_IMPORT_FLAG, "1");
+        const serverEmpty = !status?.initialized || !status.sheetCount;
+        const action = decideSyncAction({
+            serverEmpty,
+            serverUpdatedAt: serverEmpty ? null : (status?.updatedAt ?? null),
+            lastSyncedUpdatedAt: readLastSyncedVersion(),
+            localMusicCount: countLocalMusic(),
+        });
+
+        if (action === "push") {
+            const result = await pushLibraryToServer();
+            if (result.pushed) {
+                /**
+                 * 回推之后服务端的版本号变了，重新取一次记下来 ——
+                 * 不然下次打开会白导一次（导的还是自己的数据）。
+                 */
+                const after = await fetchServerLibraryStatus();
+                writeLastSyncedVersion(after?.updatedAt ?? null);
+                console.log("[web] 服务端没有歌单，已把本地歌单推回去");
+            }
             return;
         }
-        const result = await importLibraryFromServer();
-        // 导入完要刷新歌单列表的内存缓存
-        await MusicSheet.frontend.setupMusicSheets();
-        localStorage.setItem(SERVER_IMPORT_FLAG, "1");
-        console.log(
-            `[web] 已从服务端导入歌单：${result.sheets} 个歌单 / ${result.music} 首歌`,
-        );
+
+        if (action === "import") {
+            const result = await importLibraryFromServer();
+            // 导入完要刷新歌单列表的内存缓存
+            await MusicSheet.frontend.setupMusicSheets();
+            writeLastSyncedVersion(status?.updatedAt ?? null);
+            console.log(
+                `[web] 已从服务端导入歌单：${result.sheets} 个歌单 / ${result.music} 首歌`,
+            );
+        }
     } catch (e) {
-        console.error("[web] 从服务端导入歌单失败", e);
+        console.error("[web] 与服务端同步歌单失败", e);
     }
 }
 
