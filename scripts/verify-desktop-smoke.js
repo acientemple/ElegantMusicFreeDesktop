@@ -97,6 +97,27 @@ async function connect() {
     return { ws, send, evaluate };
 }
 
+/**
+ * 等页面上某个条件成立。
+ *
+ * 调试端口一开就能连上，但那会儿页面往往还没渲染完 ——
+ * 直接断言会得到「元素不存在」的假失败。
+ */
+async function waitFor(evaluate, expression, timeoutMs = 30000) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+        try {
+            if (await evaluate(expression)) {
+                return true;
+            }
+        } catch {
+            // 页面正在导航，忽略这一次
+        }
+        await sleep(300);
+    }
+    return false;
+}
+
 /** 真实鼠标单击 */
 async function clickOnce(send, x, y) {
     await send("Input.dispatchMouseEvent", {
@@ -175,6 +196,12 @@ async function main() {
     const { ws, send, evaluate } = conn;
 
     try {
+        // 0) 等主窗口真的渲染出来（调试端口一开就能连上，但那会儿还没渲染完）
+        const ready = await waitFor(
+            evaluate,
+            `document.readyState === 'complete' && !!document.querySelector('.header-blank')`,
+        );
+
         // 1) 顶栏空白区在，且不是拖动区（不然收不到鼠标事件）
         const blank = await evaluate(`(() => {
             const el = document.querySelector('.header-blank');
@@ -188,6 +215,11 @@ async function main() {
                 title: el.getAttribute('title'),
             };
         })()`);
+        assert(
+            "主窗口已渲染",
+            ready,
+            ready ? "" : "等不到 .header-blank 出现",
+        );
         assert("顶栏空白区存在", blank.found, blank.found ? "" : "找不到 .header-blank");
         if (!blank.found) {
             throw new Error("空白区不存在，后面的检查没法做");
@@ -200,7 +232,13 @@ async function main() {
         assert("空白区有 tooltip", !!blank.title, blank.title ?? "");
 
         // 2) 列表状态
-        await sleep(1200);
+        //    等一会儿看有没有歌单列表；没有就跳过滚动相关检查
+        //    （应用启动后会回到上次浏览的页面，不一定停在有列表的页面）
+        await waitFor(
+            evaluate,
+            `document.querySelectorAll('.music-list-container tbody tr').length > 0`,
+            8000,
+        );
         let list = await readList(evaluate);
         if (!list.hasList) {
             console.log("  … 当前页面没有歌曲列表，跳过滚动相关检查");
