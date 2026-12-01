@@ -539,7 +539,26 @@
         "battery": "电池",
         "fireworks": "烟花",
         "wireframe": "变形线框",
-        "scenery": "立体场景"
+        "scenery": "立体场景",
+        "pulse": "脉冲冲击",
+        "tunnel": "穿梭隧道",
+        "kaleido": "万花筒",
+        "ribbon": "光带",
+        "aurora": "极光",
+        "rays": "光芒四射"
+      },
+      "size_label": "尺寸",
+      "size": {
+        "small": "小",
+        "medium": "中",
+        "large": "大"
+      },
+      "menu": {
+        "effect": "效果",
+        "size": "窗口大小",
+        "full_screen": "全屏",
+        "exit_full_screen": "退出全屏",
+        "close": "关闭可视化窗口"
       },
       "unavailable": "此音源无法可视化"
     }
