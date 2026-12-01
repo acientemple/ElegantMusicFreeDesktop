@@ -6,7 +6,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 MusicFree Desktop 的**源码仓库**（Electron + React 18 + TypeScript）。
 fork 自上游 `maotoumao/MusicFreeDesktop` v0.0.8，`origin` 指向 `acientemple/ElegantMusicFreeDesktop`，
-`upstream` 指向上游原始仓库。在上游基础上加了 MV 播放/搜索、唱卡拉OK、歌曲信息编辑与时长校正、
+`maotoumao` 指向上游原始仓库（远端名不叫 `upstream`，见「版本控制约定」）。
+在上游基础上加了 MV 播放/搜索、唱卡拉OK、歌曲信息编辑与时长校正、
 播放队列定位到歌单、窗口置顶、窗口自由缩放、音乐可视化、歌单导入导出等本地定制功能。
 
 - **改代码在这个仓库**，但**运行时不在**：用户实际在用的便携版是
@@ -72,15 +73,38 @@ npm run deploy:portable            # 部署到 release/portable
 
 ### 发版（GitHub Actions 自动）
 
-改 `package.json` 的 version → 提交 → 打同名 tag 推送：
+改 `package.json` 的 version → 提交 → 打**带 `mf-` 前缀**的 tag 推送：
 
 ```bash
-git tag v0.0.9
-git push origin v0.0.9
+git tag mf-v1.0.0-beta.6
+git push origin mf-v1.0.0-beta.6
 ```
 
 `.github/workflows/release.yml` 会依次：校验 tag 与 `package.json` 版本一致 → 构建 Windows 便携版 →
 创建 GitHub Release → 更新 `release/version.json` 并回写 master。
+
+**为什么 tag 带 `mf-` 前缀**：上游 `maotoumao/MusicFreeDesktop` 也在发 `v1.0.0-beta.N`，
+同名 tag 会在 `git fetch --all --tags` 时撞车（`would clobber existing tag`）。
+加 fork 专属前缀后两边永远不会撞。历史遗留的 `v1.0.0-beta.1` … `v1.0.0-beta.5`
+仍是 `v` 前缀（已发布，下载链接不能改），所以**拉远端时不要加 `--tags`**：
+
+```bash
+git fetch --all          # ✅
+git fetch --all --tags   # ❌ 会因为上游的 v1.0.0-beta.4 报错退出
+```
+
+### 版本控制约定
+
+| 远端 | 指向 | 说明 |
+| --- | --- | --- |
+| `origin` | `acientemple/ElegantMusicFreeDesktop` | 我们的 fork，发版目标 |
+| `gitee` | `gastation/elegant-music-free-desktop` | 国内镜像 |
+| `maotoumao` | `maotoumao/MusicFreeDesktop` | 上游，**只用来对照 v0.0.8 那个 tag** |
+
+- **远端名不叫 `upstream`**：`gh` 会优先解析名为 `upstream` 的远端，
+  叫这个名字会让 `gh release` 之类的命令默认打到上游仓库去。改成 `maotoumao` 之后就默认是 `origin` 了。
+- `maotoumao` 设了 `tagOpt=--no-tags`：上游的 tag 不再自动进我们的仓库。
+- 用 `gh` 时仍然建议显式写 `-R acientemple/ElegantMusicFreeDesktop`，别依赖默认解析。
 
 改这个 workflow 时有三个约束别破坏：
 

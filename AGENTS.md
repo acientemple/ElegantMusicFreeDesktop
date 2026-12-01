@@ -88,8 +88,15 @@ npm run deploy:portable            # 部署到 release/portable，可传目标�
 - 分支从 `master` 切出，不直接推 master
 - 提交信息用 Conventional Commits 前缀（`feat:` / `fix:` / `docs:` / `refactor:` / `chore:`），一件事一个 commit
 - 提交走 husky `pre-commit` → `npm run lint-staged`（对暂存文件跑 lint，**会自动改代码**，改完要一并 `git add`）
-- 发版：改 `package.json` 的 version → 提交 → 打同名 tag 推送
-  （`git tag v0.0.9 && git push origin v0.0.9`），`.github/workflows/release.yml` 自动构建发布
+- 发版：改 `package.json` 的 version → 提交 → 打 `mf-v<版本号>` 前缀的 tag 推送
+  （`git tag mf-v1.0.0-beta.6 && git push origin mf-v1.0.0-beta.6`），
+  `.github/workflows/release.yml` 自动构建发布
+  - **tag 必须带 `mf-` 前缀**：上游也在发 `v1.0.0-beta.N`，同名 tag 会让
+    `git fetch --all --tags` 撞车报错
+  - 拉远端用 `git fetch --all`，**不要加 `--tags`**（历史遗留的 `v1.0.0-beta.4` 仍与上游同名）
+- 远端名：`origin` = 我们的 fork（发版目标）、`gitee` = 国内镜像、
+  `maotoumao` = 上游。**不叫 `upstream`** —— 叫这个名字会让 `gh` 默认打到上游仓库去
+- 用 `gh` 时显式写 `-R acientemple/ElegantMusicFreeDesktop`
 
 ## Security
 
