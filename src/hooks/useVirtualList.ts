@@ -2,6 +2,7 @@ import {
     useCallback,
     useEffect,
     useLayoutEffect,
+    useMemo,
     useRef,
     useState,
 } from "react";
@@ -66,8 +67,17 @@ export default function useVirtualList<T>(props: IVirtualListProps<T>) {
     fallbackRef.current = fallbackRenderCount;
 
     const [virtualItems, setVirtualItems] = useState<IVirtualItem<T>[]>([]);
-    const [totalHeight, setTotalHeight] = useState<number>(
-        data.length * estimateItemHeight,
+    /**
+     * 列表的总高度。
+     *
+     * 直接从数据算，**不要**用 state + effect 存 ——
+     * 那样会比数据晚一轮提交：
+     * 数据涨到 177 首的那一帧，高度还是旧的 150 首，
+     * 这时去滚到底会被按旧高度截断，停在半路。
+     */
+    const totalHeight = useMemo(
+        () => data.length * estimateItemHeight,
+        [data.length, estimateItemHeight],
     );
 
     const scrollElementRef = useRef<HTMLElement>();
@@ -135,7 +145,6 @@ export default function useVirtualList<T>(props: IVirtualListProps<T>) {
     );
 
     useEffect(() => {
-        setTotalHeight(data.length * estimateItemHeight);
         scrollHandler();
     }, [data]);
 

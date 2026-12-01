@@ -10,13 +10,16 @@
  */
 
 import Store from "@/common/store";
+import { RequestStateCode } from "@/common/constant";
 import {
     INITIAL_SHEET_JUMP_POSITION,
     nextJumpPosition,
     SheetJumpPosition,
+    SheetLoadState,
 } from "./pure";
 
-export type { SheetJumpPosition };
+export type { SheetJumpPosition, SheetLoadState } from "./pure";
+export { decideSheetJump } from "./pure";
 
 interface ISheetJumpTarget {
     position: SheetJumpPosition;
@@ -64,4 +67,26 @@ export function getNextSheetJumpPosition(): SheetJumpPosition {
 /** 订阅跳转指令 */
 export function useSheetJumpTarget() {
     return jumpStore.useValue();
+}
+
+/**
+ * 把请求状态翻译成「列表加载到哪儿了」。
+ *
+ * 翻译放在这一层而不是 pure.ts：pure.ts 不依赖任何别名，
+ * 而 RequestStateCode 在 @/common/constant 里。
+ */
+export function toSheetLoadState(
+    state?: RequestStateCode,
+): SheetLoadState {
+    if (state === RequestStateCode.PARTLY_DONE) {
+        // 还有下一页
+        return "partial";
+    }
+    if (
+        state === RequestStateCode.PENDING_FIRST_PAGE ||
+        state === RequestStateCode.PENDING_REST_PAGE
+    ) {
+        return "loading";
+    }
+    return "complete";
 }

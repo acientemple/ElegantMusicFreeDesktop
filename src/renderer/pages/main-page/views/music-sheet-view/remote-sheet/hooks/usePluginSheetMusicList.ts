@@ -26,7 +26,20 @@ export default function usePluginSheetMusicList(
     const currentPageRef = useRef(1);
 
     const getSheetDetail = async () => {
-        if (!isSameMedia(currentSheetItemRef.current, originalSheetItem)) {
+        /**
+         * 是不是换了一张歌单。
+         *
+         * 拿「当前这张」跟路由上的 platform/id 比，
+         * **不能**拿 originalSheetItem 比 ——
+         * 那是「从搜索结果点进去」时才带的，
+         * 直接用链接打开远端歌单时它是空的，
+         * 拿它比会永远判定成「换了歌单」，
+         * 于是每次翻页都从头再来，列表永远长不大。
+         */
+        const isNewSheet =
+            currentSheetItemRef.current?.platform !== platform ||
+            currentSheetItemRef.current?.id !== id;
+        if (isNewSheet) {
             // 1.1 如果是切换了新的歌单
             // 恢复初始状态 并设置当前的歌曲项
             currentSheetItemRef.current = {
@@ -70,7 +83,12 @@ export default function usePluginSheetMusicList(
                 setSheetItem((prev) => ({
                     ...(prev ?? {}),
                     ...(result.sheetItem as IMusic.IMusicSheetItem),
-                    platform: originalSheetItem.platform,
+                    /**
+                     * 直接用链接打开远端歌单时没有 originalSheetItem
+                     * （那是「从搜索结果点进去」时才带的），
+                     * 这里要兜住，不然整页会崩。
+                     */
+                    platform: originalSheetItem?.platform ?? platform,
                 }));
             }
             // 4. 如果返回了音乐列表

@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
     INITIAL_SHEET_JUMP_POSITION,
+    decideSheetJump,
     isDoubleClick,
     isDragBeyondThreshold,
     nextJumpPosition,
@@ -63,3 +64,35 @@ test("位置差太远的两次点击不算双击", () => {
         false,
     );
 });
+
+test("跳到开头：不用等分页，直接滚到第一行", () => {
+    for (const state of ["loading", "partial", "complete"] as const) {
+        const decision = decideSheetJump("head", state, 100);
+        assert.equal(decision.shouldLoadMore, false);
+        assert.equal(decision.targetIndex, 0);
+    }
+});
+
+test("跳到结尾且还有页没加载完：先补加载，别急着滚", () => {
+    const decision = decideSheetJump("tail", "partial", 30);
+    assert.equal(decision.shouldLoadMore, true);
+    assert.equal(decision.targetIndex, null);
+});
+
+test("跳到结尾但正在加载：等加载完再滚", () => {
+    const decision = decideSheetJump("tail", "loading", 30);
+    assert.equal(decision.shouldLoadMore, false);
+    assert.equal(decision.targetIndex, null);
+});
+
+test("跳到结尾且已全部加载：滚到最后一行", () => {
+    const decision = decideSheetJump("tail", "complete", 836);
+    assert.equal(decision.shouldLoadMore, false);
+    assert.equal(decision.targetIndex, 835);
+});
+
+test("空列表跳到结尾：落在第一行而不是负数", () => {
+    const decision = decideSheetJump("tail", "complete", 0);
+    assert.equal(decision.targetIndex, 0);
+});
+

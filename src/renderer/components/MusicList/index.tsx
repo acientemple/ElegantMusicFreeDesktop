@@ -56,7 +56,11 @@ import {
     setVerifiedDuration,
     useVerifiedDurations,
 } from "@/renderer/core/music-duration";
-import { useSheetJumpTarget } from "@renderer/core/sheet-jump";
+import {
+    decideSheetJump,
+    toSheetLoadState,
+    useSheetJumpTarget,
+} from "@renderer/core/sheet-jump";
 import { useLocation } from "react-router-dom";
 
 
@@ -598,6 +602,9 @@ function _MusicList(props: IMusicListProps) {
      * 指令里带着下指令时的路由，只认当前路由上的这个列表 ——
      * 同一页面上可能挂着多个列表，别都跟着跳。
      *
+     * 远端歌单是分页加载的：「最后一首」要等剩下的页都拉下来才存在，
+     * 所以跳到结尾时先把没加载完的页补齐，补齐后再滚。
+     *
      * 两个序号把「只跳一次」卡住：
      * - `mountedNonceRef` 是挂载时的指令序号，
      *   用来挡住「下完指令又切走、切回来」的重复触发；
@@ -608,6 +615,13 @@ function _MusicList(props: IMusicListProps) {
     const location = useLocation();
     const mountedNonceRef = useRef(jumpTarget.nonce);
     const handledNonceRef = useRef(0);
+    /**
+     * 上次为跳转补加载时列表有多少首。
+     *
+     * 补加载之后长度会变；要是长度没变，说明这一页没加载出来
+     * （多半是请求失败），就别再重试了。
+     */
+    const loadRequestCountRef = useRef(-1);
     useEffect(() => {
         if (
             !jumpTarget.nonce ||
@@ -622,15 +636,43 @@ function _MusicList(props: IMusicListProps) {
             // 列表还没加载出来，等加载完再跳
             return;
         }
+        const decision = decideSheetJump(
+            jumpTarget.position,
+            // 没有加载更多的入口就当它已经加载完了
+            onPageChange ? toSheetLoadState(state) : "complete",
+            rows.length,
+        );
+        if (decision.shouldLoadMore) {
+            if (loadRequestCountRef.current === rows.length) {
+                /**
+                 * 补加载没带来新歌：请求多半失败了。
+                 *
+                 * 别再重试（会一直打接口），按已经加载出来的内容跳到末尾。
+                 */
+                handledNonceRef.current = jumpTarget.nonce;
+                loadRequestCountRef.current = -1;
+                virtualController.scrollToIndex(rows.length - 1, "auto");
+                return;
+            }
+            loadRequestCountRef.current = rows.length;
+            onPageChange?.();
+            // 加载完状态会变，这个 effect 会再跑一次
+            return;
+        }
+        if (decision.targetIndex === null) {
+            // 正在加载：等加载完
+            return;
+        }
         handledNonceRef.current = jumpTarget.nonce;
-        const index = jumpTarget.position === "head" ? 0 : rows.length - 1;
-        virtualController.scrollToIndex(index, "auto");
+        loadRequestCountRef.current = -1;
+        virtualController.scrollToIndex(decision.targetIndex, "auto");
     }, [
         jumpTarget.nonce,
         jumpTarget.position,
         jumpTarget.route,
         location.pathname,
         displayList,
+        state,
     ]);
 
     useEffect(() => {
