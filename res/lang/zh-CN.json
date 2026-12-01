@@ -547,6 +547,19 @@
         "aurora": "极光",
         "rays": "光芒四射"
       },
+      "size_label": "尺寸",
+      "size": {
+        "small": "小",
+        "medium": "中",
+        "large": "大"
+      },
+      "menu": {
+        "effect": "效果",
+        "size": "窗口大小",
+        "full_screen": "全屏",
+        "exit_full_screen": "退出全屏",
+        "close": "关闭可视化窗口"
+      },
       "unavailable": "此音源无法可视化"
     }
   },

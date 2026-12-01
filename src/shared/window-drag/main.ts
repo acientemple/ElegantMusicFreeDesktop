@@ -15,6 +15,15 @@ interface IDragOptions {
     width: number;
     height: number;
     getWindowSize?: () => ICommon.ISize;
+    /**
+     * 这个点是不是「不该拖窗口」。
+     *
+     * 可视化窗口既能整窗拖动、又能拖边缘缩放，两套手势都靠左键，
+     * 所以拖拽要避开窗口边缘那几像素，把边缘让给缩放条。
+     *
+     * 返回 true 表示**本次按下不拖动窗口**，一直忽略到松手。
+     */
+    shouldIgnore?: (x: number, y: number) => boolean;
     onDragEnd: (position: ICommon.IPoint | null) => void;
 }
 
@@ -22,7 +31,7 @@ const makeWin32WindowFullyDraggable = (
     browserWindow: BrowserWindow,
     options: IDragOptions,
 ): void => {
-    const { height, width, getWindowSize, onDragEnd } = options;
+    const { height, width, getWindowSize, shouldIgnore, onDragEnd } = options;
     const initialPos = {
         x: 0,
         y: 0,
@@ -31,10 +40,13 @@ const makeWin32WindowFullyDraggable = (
     };
 
     let dragging = false;
+    /** 本次按下被判定为「不该拖」（在边缘上），忽略到松手 */
+    let ignoring = false;
     let cachePosition: ICommon.IPoint | null = null;
 
     browserWindow.hookWindowMessage(WM_LBUTTONUP, () => {
         dragging = false;
+        ignoring = false;
         if (cachePosition !== null) {
             onDragEnd(cachePosition);
         }
@@ -54,9 +66,22 @@ const makeWin32WindowFullyDraggable = (
                 return;
             }
 
+            // 正在缩放：缩放条和整窗拖拽都是左键，这一段时间不拖窗口
+            if (resizingWindows.has(browserWindow.id)) {
+                return;
+            }
+
             const x = lParam.readInt16LE(0);
             const y = lParam.readInt16LE(2);
+            if (ignoring) {
+                // 本次按下落在边缘：交给缩放条，窗口不动
+                return;
+            }
             if (!dragging) {
+                if (shouldIgnore?.(x, y)) {
+                    ignoring = true;
+                    return;
+                }
                 dragging = true;
 
                 let initWidth = width;
@@ -88,9 +113,35 @@ const makeWin32WindowFullyDraggable = (
     );
 };
 
+/**
+ * 正在被缩放的窗口。
+ *
+ * 缩放条与整窗拖拽都是左键手势，必须互斥。
+ * 这里由渲染进程明确告知（`@shared/window-resize/resizing`），
+ * 不靠坐标猜边缘 —— Win32 hook 拿到的是客户区**物理像素**，
+ * 窗口尺寸却是 DIP，高 DPI 屏上两者差一个缩放系数，猜不准。
+ */
+const resizingWindows = new Set<number>();
+
 
 class WindowDrag {
     private registeredWindows = new Map<BrowserWindow, IDragOptions>();
+
+    /**
+     * 标记窗口正在缩放。
+     *
+     * 缩放条与整窗拖拽都是左键手势，按住缩放条时拖拽必须让路。
+     */
+    setWindowResizing(window: BrowserWindow, active: boolean) {
+        if (!window || window.isDestroyed()) {
+            return;
+        }
+        if (active) {
+            resizingWindows.add(window.id);
+        } else {
+            resizingWindows.delete(window.id);
+        }
+    }
 
     setup(): void {
         ipcMain.on("set-window-draggable", (_evt, position) => {

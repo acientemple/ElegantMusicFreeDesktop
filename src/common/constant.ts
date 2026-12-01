@@ -24,6 +24,38 @@ export const mainWindowMinSize = {
     height: 320,
 };
 
+/** 可视化窗口的默认尺寸 */
+export const visualizationWindowDefaultSize = {
+    width: 480,
+    height: 300,
+};
+
+/** 可视化窗口允许缩到的最小尺寸 */
+export const visualizationWindowMinSize = {
+    width: 320,
+    height: 200,
+};
+
+/**
+ * 可视化窗口的尺寸档位（右键菜单里切换）。
+ *
+ * 固定的几档比自由输入好用：用户要的是「一屏大一点看爽」，
+ * 不是去记像素值。
+ */
+export const visualizationWindowSizePresets = [
+    { key: "small", width: 360, height: 240 },
+    { key: "medium", width: 480, height: 300 },
+    { key: "large", width: 720, height: 450 },
+] as const;
+
+/**
+ * 边缘拖拽的判定带（像素）。
+ *
+ * 可视化窗口既能整窗拖动、又能拖边缘缩放，两者都靠左键，
+ * 所以拖拽时要避开边缘这几像素，把边缘让给缩放条。
+ */
+export const windowResizeEdgeThreshold = 10;
+
 export const supportedMediaType = [
     "music",
     "album",

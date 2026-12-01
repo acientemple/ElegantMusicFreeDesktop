@@ -6,12 +6,15 @@ import useAppConfig from "@/hooks/useAppConfig";
 import messageBus, {
     useAppStatePartial,
 } from "@shared/message-bus/renderer/extension";
+import visualizationWindow from "@shared/visualization-window/renderer";
 import { createEngine, type IEngine } from "@renderer-visualization/core/engine";
 import {
     effectIds,
     effectRegistry,
 } from "@renderer-visualization/core/effects";
 import { defaultVisualizationThemeColors } from "@/common/visualization-constant";
+import { visualizationWindowSizePresets } from "@/common/constant";
+import WindowResizeHandles from "../components/WindowResize";
 
 /** 还没有收到任何帧时的占位帧 */
 const emptyFrame: IVisualization.IAudioFrame = {
@@ -25,11 +28,15 @@ const emptyFrame: IVisualization.IAudioFrame = {
     state: "idle",
 };
 
+/** 鼠标静止多久后隐藏光标（毫秒） */
+const CURSOR_IDLE_DELAY = 2000;
+
 /**
  * 可视化窗口页面。
  *
- * 窗口是纯被动的：只有一块 canvas（+ 降级时的一行提示文字），
- * 没有任何交互控件——开关与效果选择都在主窗口里做。
+ * 窗口能做三件事：拖边缘缩放、右键弹菜单（换效果 / 切尺寸 / 全屏 / 关闭）、
+ * F11 全屏。全屏时画面铺不透明底色 —— 窗口本身是透明窗口，
+ * 不铺底就会透出桌面壁纸。
  */
 export default function VisualizationPage() {
     const { t } = useTranslation();
@@ -37,6 +44,8 @@ export default function VisualizationPage() {
     const engineRef = useRef<IEngine | null>(null);
     /** 此音源无法可视化（跨域等） */
     const [unavailable, setUnavailable] = useState(false);
+    /** 当前是不是全屏 */
+    const [fullScreen, setFullScreen] = useState(false);
 
     // 引擎每帧要读这些值，放 ref 里避免每帧重建闭包
     const frameRef = useRef<IVisualization.IAudioFrame>(emptyFrame);
@@ -46,6 +55,8 @@ export default function VisualizationPage() {
     const modeRef = useRef<string>("random");
     /** 不可可视化时不再取帧——那些帧永远用不上，只会白耗主窗口的 FFT */
     const pausedRef = useRef(false);
+    /** 全屏状态（引擎每帧要读） */
+    const fullScreenRef = useRef(false);
 
     const effect = useAppConfig("visualization.effect");
     const themeColors = useAppStatePartial("themeColors");
@@ -56,6 +67,120 @@ export default function VisualizationPage() {
     }, [effect]);
 
     colorsRef.current = themeColors ?? defaultVisualizationThemeColors;
+
+    // ── 全屏 ──
+    useEffect(() => {
+        let disposed = false;
+        visualizationWindow.isFullScreen().then((state) => {
+            if (!disposed) {
+                setFullScreen(state);
+                fullScreenRef.current = state;
+            }
+        });
+        const unsubscribe = visualizationWindow.onFullScreenChange((state) => {
+            setFullScreen(state);
+            fullScreenRef.current = state;
+        });
+        return () => {
+            disposed = true;
+            unsubscribe();
+        };
+    }, []);
+
+    // 全屏时给 body 挂个类：铺不透明底色、藏起缩放条
+    useEffect(() => {
+        document.body.classList.toggle(
+            "visualization-fullscreen",
+            fullScreen,
+        );
+        // 底色用主题的背景色，跟引擎在画布底下铺的那层保持一致 ——
+        // 两边颜色不一样的话，画面边缘会露出一圈色差。
+        document.body.style.background = fullScreen
+            ? (colorsRef.current.background || "#000000")
+            : "";
+    }, [fullScreen, themeColors]);
+
+    // ── 全屏时鼠标静止就藏起来 ──
+    useEffect(() => {
+        if (!fullScreen) {
+            document.body.classList.remove("visualization-cursor-hidden");
+            return;
+        }
+        let timer = 0;
+        const hide = () => {
+            document.body.classList.add("visualization-cursor-hidden");
+        };
+        const wake = () => {
+            document.body.classList.remove("visualization-cursor-hidden");
+            window.clearTimeout(timer);
+            timer = window.setTimeout(hide, CURSOR_IDLE_DELAY);
+        };
+        wake();
+        window.addEventListener("pointermove", wake);
+        return () => {
+            window.clearTimeout(timer);
+            window.removeEventListener("pointermove", wake);
+            document.body.classList.remove("visualization-cursor-hidden");
+        };
+    }, [fullScreen]);
+
+    // ── F11 切全屏 ──
+    useEffect(() => {
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === "F11") {
+                e.preventDefault();
+                visualizationWindow.setFullScreen(!fullScreenRef.current);
+            }
+        };
+        window.addEventListener("keydown", onKeyDown);
+        return () => {
+            window.removeEventListener("keydown", onKeyDown);
+        };
+    }, []);
+
+    // ── 右键菜单 ──
+    useEffect(() => {
+        const onContextMenu = (e: MouseEvent) => {
+            e.preventDefault();
+            visualizationWindow.showContextMenu({
+                x: e.screenX,
+                y: e.screenY,
+                current: modeRef.current,
+                fullScreen: fullScreenRef.current,
+                effects: [
+                    {
+                        id: "random",
+                        label: t("settings.visualization.effect.random"),
+                    },
+                    ...effectIds.map((id) => ({
+                        id,
+                        label: t(`settings.visualization.effect.${id}`),
+                    })),
+                ],
+                sizes: visualizationWindowSizePresets.map((size) => ({
+                    key: size.key,
+                    // 像素值直接拼在文案后面：i18n 只负责「小/中/大」，
+                    // 尺寸是数字，跟着语言走没意义
+                    label: `${t(`settings.visualization.size.${size.key}`)} (${size.width}×${size.height})`,
+                    width: size.width,
+                    height: size.height,
+                })),
+                labels: {
+                    effect: t("settings.visualization.menu.effect"),
+                    size: t("settings.visualization.menu.size"),
+                    fullScreen: t("settings.visualization.menu.full_screen"),
+                    exitFullScreen: t(
+                        "settings.visualization.menu.exit_full_screen",
+                    ),
+                    close: t("settings.visualization.menu.close"),
+                },
+            });
+        };
+        window.addEventListener("contextmenu", onContextMenu);
+        return () => {
+            window.removeEventListener("contextmenu", onContextMenu);
+        };
+    }, [t]);
 
     useEffect(() => {
         const canvas = canvasRef.current;
@@ -68,6 +193,8 @@ export default function VisualizationPage() {
             getAllIds: () => effectIds,
             getFrame: () => frameRef.current,
             getColors: () => colorsRef.current,
+            // 全屏时铺不透明底色
+            getOpaque: () => fullScreenRef.current,
             registry: effectRegistry,
         });
         engineRef.current = engine;
@@ -125,6 +252,7 @@ export default function VisualizationPage() {
                     {t("settings.visualization.unavailable")}
                 </div>
             )}
+            {!fullScreen && <WindowResizeHandles></WindowResizeHandles>}
         </div>
     );
 }

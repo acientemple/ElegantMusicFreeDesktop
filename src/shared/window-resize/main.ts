@@ -8,6 +8,7 @@
 
 import { BrowserWindow, ipcMain } from "electron";
 import { IWindowBounds } from "@/common/window-resize-util";
+import WindowDrag from "@shared/window-drag/main";
 
 class WindowResize {
     setup() {
@@ -44,6 +45,18 @@ class WindowResize {
                     width: Math.round(bounds.width),
                     height: Math.round(bounds.height),
                 });
+            },
+        );
+
+        // 缩放条被按住 / 松开：这段时间里整窗拖拽要让路
+        ipcMain.on(
+            "@shared/window-resize/resizing",
+            (evt, active: boolean) => {
+                const win = BrowserWindow.fromWebContents(evt.sender);
+                if (!win || win.isDestroyed()) {
+                    return;
+                }
+                WindowDrag.setWindowResizing(win, !!active);
             },
         );
     }

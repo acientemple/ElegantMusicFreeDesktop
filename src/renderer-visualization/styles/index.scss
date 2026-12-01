@@ -11,6 +11,26 @@ body {
     user-select: none;
 }
 
+/**
+ * 全屏时铺一层不透明底色。
+ *
+ * 窗口本身是 transparent 的，全屏后如果还透明，看到的是桌面壁纸而不是画面。
+ * 画布也会由引擎再铺一层主题背景色，这里先把 html/body 也铺上，
+ * 免得边缘漏出一线透明。
+ */
+body.visualization-fullscreen {
+    background: #000;
+}
+
+// 全屏时鼠标静止就藏起来
+body.visualization-cursor-hidden {
+    cursor: none;
+
+    * {
+        cursor: none !important;
+    }
+}
+
 #root {
     width: 100%;
     height: 100%;

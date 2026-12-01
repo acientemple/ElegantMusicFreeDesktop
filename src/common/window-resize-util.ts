@@ -21,14 +21,24 @@ export interface IWindowBounds {
     height: number;
 }
 
+/** 最小尺寸约束 */
+export interface IMinSize {
+    width: number;
+    height: number;
+}
+
 /**
  * 按拖动方向与鼠标位移算出新的窗口边界
+ *
+ * @param minSize 最小尺寸。不传就用主窗口的最小尺寸 ——
+ *                可视化窗口能缩得比主窗口小得多，必须显式传。
  */
 export function calculateResizeBounds(
     origin: IWindowBounds,
     direction: IResizeDirection,
     dx: number,
     dy: number,
+    minSize: IMinSize = mainWindowMinSize,
 ): IWindowBounds {
     let { x, y, width, height } = origin;
 
@@ -53,14 +63,14 @@ export function calculateResizeBounds(
     }
 
     // 小于最小尺寸时把边拉回来
-    if (width < mainWindowMinSize.width) {
-        width = mainWindowMinSize.width;
+    if (width < minSize.width) {
+        width = minSize.width;
         if (moveWest) {
             x = origin.x + origin.width - width;
         }
     }
-    if (height < mainWindowMinSize.height) {
-        height = mainWindowMinSize.height;
+    if (height < minSize.height) {
+        height = minSize.height;
         if (moveNorth) {
             y = origin.y + origin.height - height;
         }

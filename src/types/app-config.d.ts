@@ -149,8 +149,11 @@ interface _IAppConfig {
 
     "private.minimode": boolean;
 
-    /** 可视化窗口位置（尺寸固定 480×300，不存） */
+    /** 可视化窗口位置 */
     "private.visualizationWindowPosition": ICommon.IPoint;
+
+    /** 可视化窗口尺寸（可拖边缘自由缩放后记住） */
+    "private.visualizationWindowSize": ICommon.ISize;
 
     /** 可视化窗口是否开启 */
     "visualization.enabled": boolean;

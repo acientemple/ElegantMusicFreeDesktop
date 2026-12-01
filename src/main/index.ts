@@ -13,6 +13,7 @@ import AppConfig from "@shared/app-config/main";
 import TrayManager from "@main/tray-manager";
 import WindowDrag from "@shared/window-drag/main";
 import WindowResize from "@shared/window-resize/main";
+import VisualizationWindow from "@shared/visualization-window/main";
 import { IAppConfig } from "@/types/app-config";
 import axios from "axios";
 import { HttpsProxyAgent } from "https-proxy-agent";
@@ -128,6 +129,7 @@ app.whenReady().then(async () => {
     TrayManager.setup(windowManager);
     WindowDrag.setup();
     WindowResize.setup();
+    VisualizationWindow.setup();
     setupMediaPermission();
     shortCut.setup().then(voidCallback);
     logger.logPerf("Create Main Window");

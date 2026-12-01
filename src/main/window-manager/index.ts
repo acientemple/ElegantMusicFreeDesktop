@@ -1,13 +1,26 @@
 import { app, BrowserWindow, nativeImage, screen } from "electron";
 import getResourcePath from "@/common/get-resource-path";
 import { IWindowEvents, IWindowManager } from "@/types/main/window-manager";
-import { localPluginName, mainWindowMinSize, PlayerState, ResourceName } from "@/common/constant";
+import {
+    localPluginName,
+    mainWindowMinSize,
+    PlayerState,
+    ResourceName,
+    visualizationWindowDefaultSize,
+    visualizationWindowMinSize,
+    windowResizeEdgeThreshold,
+} from "@/common/constant";
 import voidCallback from "@/common/void-callback";
 import ThumbBarUtil from "@/common/thumb-bar-util";
 import EventEmitter from "eventemitter3";
 import WindowDrag from "@shared/window-drag/main";
 import AppConfig from "@shared/app-config/main";
 import messageBus from "@shared/message-bus/main";
+import {
+    isWindowFullScreen,
+    syncFullScreenFromEvent,
+    trackNormalBounds,
+} from "@shared/visualization-window/main";
 import { IAppConfig } from "@/types/app-config";
 import debounce from "@/common/debounce";
 
@@ -519,25 +532,32 @@ class WindowManager implements IWindowManager {
 
     /**************************** Visualization Window ***************************/
     /**
-     * 可视化窗口：无边框、透明、置顶、固定尺寸。
+     * 可视化窗口：无边框、透明、置顶、**可自由缩放**。
      *
-     * 尺寸固定 480×300（用户未选自由缩放），只存位置不存尺寸。
-     * 窗口是**纯被动**的：内容只有一块 canvas，没有任何交互控件——
-     * 无边框窗口的拖拽是全窗口生效的，常驻控件会和拖拽抢鼠标事件。
+     * - 尺寸会被记住（`private.visualizationWindowSize`），
+     *   拖边缘就能改大小，和主窗口一个思路（无边框窗口没有系统缩放边框）。
+     * - 窗口能整窗拖动，也能拖边缘缩放，两套手势都靠左键，
+     *   所以拖拽时要避开边缘那几像素（`shouldIgnore`）。
+     * - 右键弹原生菜单：换效果、切尺寸、全屏、关闭。
      */
     private createVisualizationWindow() {
-        const width = 480;
-        const height = 300;
+        const savedSize = AppConfig.getConfig(
+            "private.visualizationWindowSize",
+        );
+        const width = savedSize?.width ?? visualizationWindowDefaultSize.width;
+        const height = savedSize?.height ?? visualizationWindowDefaultSize.height;
         const initPosition = AppConfig.getConfig("private.visualizationWindowPosition");
 
         const visualizationWindow = new BrowserWindow({
             width,
             height,
+            minWidth: visualizationWindowMinSize.width,
+            minHeight: visualizationWindowMinSize.height,
             x: initPosition?.x,
             y: initPosition?.y,
             transparent: true,
             frame: false,
-            resizable: false,
+            resizable: true,
             alwaysOnTop: true,
             skipTaskbar: true,
             show: false,
@@ -565,13 +585,78 @@ class WindowManager implements IWindowManager {
             width,
             height,
             getWindowSize() {
-                return { width, height };
+                const size = visualizationWindow.getContentSize();
+                return { width: size[0], height: size[1] };
+            },
+            /**
+             * 边缘几像素归缩放条管，拖拽不抢。
+             *
+             * 坐标是窗口内的（Win32 hook 给的是客户区坐标）。
+             *
+             * 注意单位：Win32 给的是**物理像素**，而 `getContentSize()`
+             * 给的是 DIP，高 DPI 屏上两者差一个缩放系数。
+             * 拿到的坐标超出了 DIP 尺寸，就说明它已经是物理像素了，
+             * 这时按缩放系数换算回去再比。
+             */
+            shouldIgnore(x, y) {
+                const [winWidth, winHeight] =
+                    visualizationWindow.getContentSize();
+                const scale =
+                    screen.getDisplayMatching(
+                        visualizationWindow.getBounds(),
+                    ).scaleFactor || 1;
+                const isPhysical = x > winWidth || y > winHeight;
+                const s = isPhysical ? scale : 1;
+                const threshold = windowResizeEdgeThreshold * s;
+                return (
+                    x < threshold ||
+                    y < threshold ||
+                    x > winWidth * s - threshold ||
+                    y > winHeight * s - threshold
+                );
             },
             onDragEnd(point) {
                 AppConfig.setConfig({
                     "private.visualizationWindowPosition": point,
                 });
             },
+        });
+
+        // 尺寸记忆：拖边缘缩放后写回配置
+        const saveSize = debounce(() => {
+            if (visualizationWindow.isDestroyed()) {
+                return;
+            }
+            // 全屏时窗口是铺满显示器的，那个尺寸不是用户想要的窗口大小，
+            // 记下来会让下次开出来的窗口直接占满屏幕。
+            if (isWindowFullScreen(visualizationWindow)) {
+                return;
+            }
+            const [winWidth, winHeight] =
+                visualizationWindow.getContentSize();
+            AppConfig.setConfig({
+                "private.visualizationWindowSize": {
+                    width: winWidth,
+                    height: winHeight,
+                },
+            });
+        }, 300);
+        visualizationWindow.on("resize", saveSize);
+        visualizationWindow.on("closed", () => {
+            saveSize.cancel();
+        });
+
+        // 记住「非全屏时的窗口边界」，退出全屏时按它还原
+        trackNormalBounds(visualizationWindow);
+
+        // 全屏状态变化要同步给渲染进程（画布要跟着变成不透明底色）。
+        // Windows 上无边框窗口的原生全屏不可靠，全屏由 visualization-window
+        // 模块自己管，这里只接其它平台由系统带回来的事件。
+        visualizationWindow.on("enter-full-screen", () => {
+            syncFullScreenFromEvent(visualizationWindow, true);
+        });
+        visualizationWindow.on("leave-full-screen", () => {
+            syncFullScreenFromEvent(visualizationWindow, false);
         });
 
         visualizationWindow.once("ready-to-show", () => {

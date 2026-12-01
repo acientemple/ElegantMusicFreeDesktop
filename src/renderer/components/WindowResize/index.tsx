@@ -17,6 +17,7 @@ import "./index.scss";
 interface IMod {
     getWindowBounds(): Promise<IWindowBounds | null>;
     setWindowBounds(bounds: IWindowBounds): void;
+    setResizing(active: boolean): void;
 }
 
 const mod = window["@shared/window-resize" as any] as unknown as IMod;
@@ -73,6 +74,8 @@ export default function WindowResizeHandles() {
 
         const stopResize = () => {
             const session = sessionRef.current;
+            // 告诉主进程「不缩放了」，整窗拖拽可以接手
+            mod.setResizing(false);
             if (!session) {
                 return;
             }
@@ -107,6 +110,8 @@ export default function WindowResizeHandles() {
         e.preventDefault();
         e.stopPropagation();
         document.body.classList.add("window-resizing");
+        // 告诉主进程「正在缩放」：整窗拖拽也是左键，这段时间它要让路
+        mod.setResizing(true);
         // 先捕获指针：鼠标拖到窗口外面时，事件还是会继续送到这里
         try {
             e.currentTarget.setPointerCapture(e.pointerId);
@@ -123,6 +128,7 @@ export default function WindowResizeHandles() {
         if (!pending || !bounds) {
             pendingRef.current = null;
             document.body.classList.remove("window-resizing");
+            mod.setResizing(false);
             return;
         }
         sessionRef.current = {
