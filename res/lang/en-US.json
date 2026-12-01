@@ -517,6 +517,8 @@
     },
     "about": {
       "current_version": "Current Version: {{version}}",
+      "current_version_author": "Current Version Author:",
+      "repository": "Repository:",
       "already_latest": "Already up to date!",
       "check_update": "Check for Update",
       "software_author": "Software Author: ",

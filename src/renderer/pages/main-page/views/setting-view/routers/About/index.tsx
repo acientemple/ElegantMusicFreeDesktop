@@ -31,6 +31,19 @@ export default function About() {
             </div>
 
             <div className="setting-row about-version">
+                {t("settings.about.current_version_author")}{" "}
+                <A href="https://github.com/baidudock">
+                    GitHub@古楼亭(BaiduDock)
+                </A>
+            </div>
+            <div className="setting-row about-version">
+                {t("settings.about.repository")}{" "}
+                <A href="https://github.com/acientemple/ElegantMusicFreeDesktop">
+                    https://github.com/acientemple/ElegantMusicFreeDesktop
+                </A>
+            </div>
+
+            <div className="setting-row about-version">
                 {t("settings.about.software_author")}{" "}
                 <A href="https://github.com/maotoumao">Github@猫头猫</A>
                 <A href="https://space.bilibili.com/12866223">
