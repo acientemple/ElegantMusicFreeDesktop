@@ -38,8 +38,8 @@ export default function About() {
             </div>
             <div className="setting-row about-version">
                 {t("settings.about.repository")}{" "}
-                <A href="https://github.com/acientemple/ElegantMusicFreeDesktop">
-                    https://github.com/acientemple/ElegantMusicFreeDesktop
+                <A href="https://github.com/baidudock/ElegantMusicFreeDesktop">
+                    https://github.com/baidudock/ElegantMusicFreeDesktop
                 </A>
             </div>
 
@@ -58,7 +58,7 @@ export default function About() {
                     i18nKey="settings.about.open_source_declaration"
                     components={{
                         Github: (
-                            <A href="https://github.com/acientemple/ElegantMusicFreeDesktop"></A>
+                            <A href="https://github.com/baidudock/ElegantMusicFreeDesktop"></A>
                         ),
                     }}
                 ></Trans>
