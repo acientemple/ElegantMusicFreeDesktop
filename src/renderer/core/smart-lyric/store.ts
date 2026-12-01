@@ -14,6 +14,13 @@ export interface ISmartLyricCandidate {
     detail: ICandidateScore;
     /** 同一首歌在其它插件里的来源，取歌词失败时可以换一个再试 */
     alternates?: ISmartLyricCandidate[];
+    /**
+     * 这个候选的歌词是不是双语的。
+     *
+     * 取歌词的时候顺手记下的（歌词本来就要取一遍），
+     * 得分接近时优先选双语的。
+     */
+    bilingual?: boolean;
 }
 
 interface ISmartLyricState {

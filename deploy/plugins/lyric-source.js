@@ -644,9 +644,79 @@ function countGarbageLines(lrc) {
 }
 
 /**
+ * 一份歌词算不算「双语」。
+ *
+ * 两种形态：
+ * 1. 有独立的翻译字段（网易云 tlyric / 酷狗 trans / QQ 的 trans）
+ * 2. 正文本身就是中英混排 —— 有些平台直接把双语合并在 rawLrc 里
+ *
+ * 罗马音、假名不算双语。
+ */
+function isBilingualLyric(lyric) {
+    if (!lyric) {
+        return false;
+    }
+    if (String(lyric.translation || '').trim()) {
+        return true;
+    }
+    return hasBilingualText(lyric.rawLrc);
+}
+
+/** 中日韩汉字（不含假名、罗马音） */
+const CJK_CHAR = /[\u4e00-\u9fff]/;
+/** 一个像样的英文单词（两个字母以上，避免把单个字母误判成英文） */
+const LATIN_WORD = /[a-zA-Z]{2,}/;
+/** 时间轴标签 */
+const TIME_TAG = /\[\d{1,3}:\d{1,2}([.:]\d{1,3})?\]/g;
+/** 元信息行（[ti:] [ar:] [al:] [by:] …） */
+const META_TAG = /^\[[a-z]+:.*\]$/i;
+
+/**
+ * 正文里有没有中英混排。
+ *
+ * 分两种形态：
+ * - 同一行里既有汉字又有英文单词（合并式双语）
+ * - 整段里汉字行与英文行交替出现（分行式双语）
+ *
+ * 元信息行要排除掉：「演唱：周杰伦 Jay Chou」这种不算双语歌词。
+ */
+function hasBilingualText(rawLrc) {
+    const lines = String(rawLrc || '')
+        .split(/\r?\n/)
+        .map((line) => line.replace(TIME_TAG, '').trim())
+        .filter((line) => line && !META_TAG.test(line));
+    if (!lines.length) {
+        return false;
+    }
+    let mixed = 0;
+    let cjkOnly = 0;
+    let latinOnly = 0;
+    for (const line of lines) {
+        const hasCjk = CJK_CHAR.test(line);
+        const hasLatin = LATIN_WORD.test(line);
+        if (hasCjk && hasLatin) {
+            mixed += 1;
+        } else if (hasCjk) {
+            cjkOnly += 1;
+        } else if (hasLatin) {
+            latinOnly += 1;
+        }
+    }
+    if (mixed >= 2) {
+        return true;
+    }
+    // 分行式：英文行与汉字行都成规模地出现
+    return latinOnly >= 2 && cjkOnly >= 2;
+}
+
+/**
  * 打分以「与目标歌名歌手的匹配度」为主。
  * 早先只看时间轴行数，DJ 版、Live 版这类行数更多的版本总是胜出，
  * 现在匹配度占主导，行数与翻译只用来在同样贴合的候选之间破平局
+ *
+ * 双语的加分是 80：
+ * - 匹配度是整数档（每档 100 分），80 < 100 → 匹配度高一档的不会被抢走
+ * - 行数加分最多 60 → 80 > 60 → 同样贴合时双语一定排在单语前面
  */
 function scoreLyric(lyric, ref, target) {
     if (!isUsableLyric(lyric?.rawLrc)) {
@@ -654,8 +724,8 @@ function scoreLyric(lyric, ref, target) {
     }
     let score = matchScore(ref?.t, ref?.a, target?.title, target?.artist) * 100;
     score += Math.min(countTimedLines(lyric.rawLrc), 60);
-    if (lyric?.translation?.trim()) {
-        score += 25;
+    if (isBilingualLyric(lyric)) {
+        score += 80;
     }
     score -= countGarbageLines(lyric.rawLrc) * 100;
     score -= versionPenalty(ref?.t, target?.title);
@@ -664,7 +734,8 @@ function scoreLyric(lyric, ref, target) {
 
 /**
  * 从多份歌词里挑最好的：
- * 主体取分数最高的那份，翻译可以来自另一份（有的平台只给原文）
+ * 主体取分数最高的那份（分数里已经算上了双语的加分），翻译可以来自另一份
+ * （有的平台只给原文）
  */
 function pickBestLyric(lyrics) {
     const usable = (lyrics || []).filter(
@@ -673,7 +744,12 @@ function pickBestLyric(lyrics) {
     if (!usable.length) {
         return null;
     }
-    usable.sort((a, b) => b.score - a.score);
+    usable.sort(
+        (a, b) =>
+            b.score - a.score ||
+            // 同分时双语优先
+            (isBilingualLyric(b) ? 1 : 0) - (isBilingualLyric(a) ? 1 : 0),
+    );
     const main = usable[0];
     let translation = main.translation || '';
     if (!translation.trim()) {

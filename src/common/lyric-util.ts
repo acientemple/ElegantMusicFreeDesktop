@@ -682,6 +682,77 @@ export function hasWordTimestamp(rawLrc?: string | null): boolean {
     return /<\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?>/.test(rawLrc);
 }
 
+/* ------------------------------ 双语歌词 ------------------------------ */
+
+/** 中日韩汉字（不含假名、罗马音） */
+const CJK_CHAR = /[\u4e00-\u9fff]/;
+/** 一个像样的英文单词（两个字母以上，避免把单个字母误判成英文） */
+const LATIN_WORD = /[a-zA-Z]{2,}/;
+/** 时间轴标签 */
+const TIME_TAG = /\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\]/g;
+/** 元信息行（[ti:] [ar:] [al:] [by:] …） */
+const META_TAG = /^\[[a-z]+:.*\]$/i;
+
+/**
+ * 正文里有没有中英混排。
+ *
+ * 分两种形态：
+ * - 同一行里既有汉字又有英文单词（合并式双语）
+ * - 整段里汉字行与英文行交替出现（分行式双语）
+ *
+ * 元信息行要排除掉：「演唱：周杰伦 Jay Chou」这种不算双语歌词。
+ */
+export function hasBilingualText(rawLrc?: string | null): boolean {
+    const lines = String(rawLrc ?? "")
+        .split(/\r?\n/)
+        .map((line) => line.replace(TIME_TAG, "").trim())
+        .filter((line) => line && !META_TAG.test(line));
+    if (!lines.length) {
+        return false;
+    }
+    let mixed = 0;
+    let cjkOnly = 0;
+    let latinOnly = 0;
+    for (const line of lines) {
+        const hasCjk = CJK_CHAR.test(line);
+        const hasLatin = LATIN_WORD.test(line);
+        if (hasCjk && hasLatin) {
+            mixed += 1;
+        } else if (hasCjk) {
+            cjkOnly += 1;
+        } else if (hasLatin) {
+            latinOnly += 1;
+        }
+    }
+    if (mixed >= 2) {
+        return true;
+    }
+    // 分行式：英文行与汉字行都成规模地出现
+    return latinOnly >= 2 && cjkOnly >= 2;
+}
+
+/**
+ * 一份歌词算不算「双语」。
+ *
+ * 两种形态：
+ * 1. 有独立的翻译字段（网易云 tlyric / 酷狗 trans / QQ 的 trans）
+ * 2. 正文本身就是中英混排 —— 有些平台直接把双语合并在正文里
+ *
+ * 罗马音、假名不算双语。
+ *
+ * > 插件侧（`deploy/plugins/lyric-source.js`）有一份同样的实现：
+ * > 插件是独立产物，引用不了应用里的模块，改动时要同步两边。
+ */
+export function isBilingualLyric(
+    rawLrc?: string | null,
+    translation?: string | null,
+): boolean {
+    if (translation?.trim()) {
+        return true;
+    }
+    return hasBilingualText(rawLrc);
+}
+
 /**
  * 不参与「搜索歌词」的音源。
  *

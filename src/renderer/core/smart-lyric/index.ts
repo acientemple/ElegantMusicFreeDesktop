@@ -1,5 +1,6 @@
 import {
     buildSearchQueries,
+    isBilingualLyric,
     isEmptyLyricSource,
     normalizeText,
     scoreCandidate,
@@ -60,6 +61,12 @@ const maxSecondPageCount = 3;
 
 /** 达到这个得分就算找到了合适的候选 */
 const defaultGoodScore = 0.8;
+
+/**
+ * 双语优先的容差：得分差在这个范围之内就认为两者是同一个来源的两份歌词，
+ * 这时选双语的那份。差得更多就老老实实按得分来。
+ */
+const bilingualScoreTolerance = 0.05;
 
 /** 检查前几个高分候选就能判断有没有找到合适的歌词 */
 const goodCandidateCheckCount = 5;
@@ -391,30 +398,42 @@ async function fetchLyric(candidate: ISmartLyricCandidate) {
     try {
         const plugin = PluginManager.getPluginByHash(candidate.pluginHash);
         if (!plugin) {
-            return false;
+            return null;
         }
         const source = await PluginManager.callPluginDelegateMethod(
             plugin,
             "getLyric",
             candidate.item,
         );
-        return !isEmptyLyricSource(source?.rawLrc, source?.translation);
+        if (isEmptyLyricSource(source?.rawLrc, source?.translation)) {
+            return null;
+        }
+        return source;
     } catch {
-        return false;
+        return null;
     }
 }
 
 /**
  * 找出这个候选里真正能取到歌词的来源。
  * 同一首歌可能在多个插件里都有，主来源取不到时换一个再试
+ *
+ * 歌词本来就要取一遍，顺手记下它是不是双语的 ——
+ * 得分接近时优先用双语的那份。
  */
 async function pickLyricSource(
     candidate: ISmartLyricCandidate,
 ): Promise<ISmartLyricCandidate | null> {
     for (const source of [candidate, ...(candidate.alternates ?? [])]) {
-        if (await fetchLyric(source)) {
-            return source;
+        const lyric = await fetchLyric(source);
+        if (!lyric) {
+            continue;
         }
+        const bilingual = isBilingualLyric(lyric.rawLrc, lyric.translation);
+        source.bilingual = bilingual;
+        // 来源可能是候选的备选，主候选也要记上这个标记
+        candidate.bilingual = bilingual;
+        return source;
     }
     return null;
 }
@@ -444,7 +463,10 @@ export async function checkCandidateLyrics(
 }
 
 /**
- * 找出得分最高且真的有歌词的候选
+ * 找出得分最高且真的有歌词的候选。
+ *
+ * 得分接近时优先双语的那份：综合得分是 0~1 的连续值，
+ * 差得不多说明两者是同一首歌的两个来源，双语更合用户口味。
  */
 export async function pickLyricCandidate(
     candidates: ISmartLyricCandidate[],
@@ -459,12 +481,16 @@ export async function pickLyricCandidate(
         return null;
     }
     const checked = await checkCandidateLyrics(targets, limit);
-    for (const candidate of targets) {
-        if (checked.get(getCandidateKey(candidate))) {
-            return candidate;
-        }
+    const usable = targets.filter((it) => checked.get(getCandidateKey(it)));
+    if (!usable.length) {
+        return null;
     }
-    return null;
+    const best = usable[0];
+    // 双语优先：得分差在容差之内就选双语的那份
+    const bilingual = usable.find(
+        (it) => it.bilingual && best.score - it.score <= bilingualScoreTolerance,
+    );
+    return bilingual ?? best;
 }
 
 /**
