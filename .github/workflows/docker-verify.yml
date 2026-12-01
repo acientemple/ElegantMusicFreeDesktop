@@ -66,18 +66,23 @@ jobs:
                   check 主题列表 /api/theme/list application/json
                   check 插件列表 /api/plugins application/json
 
-                  # 内置插件 / 内置主题要自己播种进数据目录
+                  # 内置插件 / 内置主题要自己播种进数据目录。
+                  # 期望值从仓库里数出来，不写死数字 ——
+                  # 写死的话每加一个插件或主题，这个检查就会变红
+                  # （2026-11-30 加了酷我歌单与 B 站兜底后，红了 4 次才被发现）。
+                  expected_plugins=$(ls deploy/plugins/*.js 2>/dev/null | wc -l)
+                  expected_themes=$(ls themepacks/*/config.json 2>/dev/null | wc -l)
                   plugins=$(docker exec musicfree-web sh -c 'ls /data/musicfree-plugins 2>/dev/null | wc -l')
                   themes=$(docker exec musicfree-web sh -c 'ls /data/musicfree-themepacks 2>/dev/null | wc -l')
-                  if [ "${plugins}" -eq 10 ]; then
-                      echo "PASS 内置插件播种 → ${plugins}/10"
+                  if [ "${plugins}" -eq "${expected_plugins}" ]; then
+                      echo "PASS 内置插件播种 → ${plugins}/${expected_plugins}"
                   else
-                      echo "FAIL 内置插件播种 → ${plugins}/10"; fail=1
+                      echo "FAIL 内置插件播种 → ${plugins}/${expected_plugins}"; fail=1
                   fi
-                  if [ "${themes}" -eq 3 ]; then
-                      echo "PASS 内置主题播种 → ${themes}/3"
+                  if [ "${themes}" -eq "${expected_themes}" ]; then
+                      echo "PASS 内置主题播种 → ${themes}/${expected_themes}"
                   else
-                      echo "FAIL 内置主题播种 → ${themes}/3"; fail=1
+                      echo "FAIL 内置主题播种 → ${themes}/${expected_themes}"; fail=1
                   fi
 
                   echo "--- 容器日志 ---"
