@@ -6,7 +6,7 @@
 #define MyAppName "MusicFree"
 #define MyAppVersion "0.0.8"
 #define MyAppPublisher "acientemple"
-#define MyAppURL "https://github.com/acientemple/ElegantMusicFreeDesktop"
+#define MyAppURL "https://github.com/baidudock/ElegantMusicFreeDesktop"
 #define MyAppExeName "MusicFree.exe"
 #ifndef PayloadTag
   #define PayloadTag "v0.0.8-custom.1"
@@ -73,7 +73,7 @@ Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchApp}"; Flags: nowait 
 
 [Code]
 const
-  PayloadURL = 'https://github.com/acientemple/ElegantMusicFreeDesktop/releases/download/{#PayloadTag}/{#PayloadName}';
+  PayloadURL = 'https://github.com/baidudock/ElegantMusicFreeDesktop/releases/download/{#PayloadTag}/{#PayloadName}';
 
 var
   DownloadPage: TDownloadWizardPage;

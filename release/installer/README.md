@@ -17,7 +17,7 @@ GitHub Release 下载完整程序包 `MusicFree-payload.7z`，解压到安装目
 4. 安装完成后可直接启动 MusicFree。
 
 payload 固定下载地址（写死在 `.iss` 里）：
-`https://github.com/acientemple/ElegantMusicFreeDesktop/releases/download/v0.0.8-custom.1/MusicFree-payload.7z`
+`https://github.com/baidudock/ElegantMusicFreeDesktop/releases/download/v0.0.8-custom.1/MusicFree-payload.7z`
 
 ## 构建 / 发版流程（维护者）
 

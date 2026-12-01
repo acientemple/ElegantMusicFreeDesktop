@@ -231,8 +231,8 @@ npm run verify:web-deploy
 本机不用装 Docker Desktop：
 
 ```bash
-gh workflow run docker-verify.yml --repo acientemple/ElegantMusicFreeDesktop
-gh run watch   --repo acientemple/ElegantMusicFreeDesktop
+gh workflow run docker-verify.yml --repo baidudock/ElegantMusicFreeDesktop
+gh run watch   --repo baidudock/ElegantMusicFreeDesktop
 ```
 
 > 真正上线还是建议在有 Docker 的机器上 `docker build` 跑一遍 ——
