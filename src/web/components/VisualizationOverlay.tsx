@@ -4,7 +4,7 @@
  * 桌面版把可视化做成独立窗口（`src/renderer-visualization/`），
  * 浏览器没有多窗口能力，所以改成覆盖在播放器上方的一层 canvas。
  *
- * 效果引擎与 8 个效果**原样复用**桌面版那一份
+ * 效果引擎与全部效果**原样复用**桌面版那一份
  * （`@renderer-visualization/core/engine`），保证两端画面完全一致。
  * 唯一的差别是取帧方式：
  *
@@ -50,6 +50,10 @@ const emptyFrame: IVisualization.IAudioFrame = {
     state: "idle",
 };
 
+/** 浮层的三档尺寸 */
+const sizePresets = ["small", "medium", "large"] as const;
+type SizePreset = (typeof sizePresets)[number];
+
 /**
  * 浮层外壳。
  *
@@ -67,9 +71,14 @@ export default function VisualizationOverlay() {
 function VisualizationCanvas() {
     const { t } = useTranslation();
     const canvasRef = useRef<HTMLCanvasElement>(null);
+    const panelRef = useRef<HTMLDivElement>(null);
     const engineRef = useRef<IEngine | null>(null);
     /** 此音源无法可视化（跨域等） */
     const [unavailable, setUnavailable] = useState(false);
+    /** 尺寸档位 */
+    const [size, setSize] = useState<SizePreset>("medium");
+    /** 是否全屏 */
+    const [fullScreen, setFullScreen] = useState(false);
 
     // 引擎每帧要读这些值，放 ref 里避免每帧重建闭包
     const frameRef = useRef<IVisualization.IAudioFrame>(emptyFrame);
@@ -79,6 +88,8 @@ function VisualizationCanvas() {
     const modeRef = useRef<string>("random");
     /** 不可可视化时不再取帧——那些帧永远用不上，只会白耗主窗口的 FFT */
     const pausedRef = useRef(false);
+    /** 全屏状态（引擎每帧要读） */
+    const fullScreenRef = useRef(false);
 
     const effect = useAppConfig("visualization.effect");
     const musicItem = useCurrentMusic();
@@ -100,6 +111,20 @@ function VisualizationCanvas() {
         });
     }, []);
 
+    // 全屏状态：浏览器要求退出全屏只能由用户手势触发，
+    // 这里只跟踪状态，切换交给按钮。
+    useEffect(() => {
+        const onChange = () => {
+            const state = !!document.fullscreenElement;
+            setFullScreen(state);
+            fullScreenRef.current = state;
+        };
+        document.addEventListener("fullscreenchange", onChange);
+        return () => {
+            document.removeEventListener("fullscreenchange", onChange);
+        };
+    }, []);
+
     useEffect(() => {
         const canvas = canvasRef.current;
         if (!canvas) {
@@ -111,6 +136,8 @@ function VisualizationCanvas() {
             getAllIds: () => effectIds,
             getFrame: () => frameRef.current,
             getColors: () => colorsRef.current,
+            // 全屏时铺不透明底色，别透出页面背景
+            getOpaque: () => fullScreenRef.current,
             registry: effectRegistry,
         });
         engineRef.current = engine;
@@ -158,6 +185,25 @@ function VisualizationCanvas() {
         engineRef.current?.setEffect(effect);
     }, [effect]);
 
+    const toggleFullScreen = async () => {
+        try {
+            if (document.fullscreenElement) {
+                await document.exitFullscreen();
+            } else {
+                await panelRef.current?.requestFullscreen();
+            }
+        } catch {
+            // 浏览器可能拒绝（比如没有用户手势），忽略
+        }
+    };
+
+    const cycleSize = () => {
+        setSize((current) => {
+            const index = sizePresets.indexOf(current);
+            return sizePresets[(index + 1) % sizePresets.length];
+        });
+    };
+
     return (
         <div
             className="web-visualization-overlay"
@@ -167,21 +213,53 @@ function VisualizationCanvas() {
             }}
         >
             <div
-                className="web-visualization-panel"
+                ref={panelRef}
+                className={`web-visualization-panel web-visualization-panel--${size}`}
                 onClick={(evt) => {
                     // 点面板本身不要关掉
                     evt.stopPropagation();
                 }}
             >
-                <div
-                    className="web-visualization-close"
-                    role="button"
-                    title={t("common.close")}
-                    onClick={() => {
-                        setVisualizationOverlayVisible(false);
-                    }}
-                >
-                    <SvgAsset iconName="x-mark"></SvgAsset>
+                <div className="web-visualization-toolbar">
+                    <div
+                        className="web-visualization-btn"
+                        role="button"
+                        title={t("settings.visualization.size_label")}
+                        onClick={(evt) => {
+                            evt.stopPropagation();
+                            cycleSize();
+                        }}
+                    >
+                        <span className="web-visualization-size-text">
+                            {t(`settings.visualization.size.${size}`)}
+                        </span>
+                    </div>
+                    <div
+                        className="web-visualization-btn"
+                        role="button"
+                        title={t(
+                            fullScreen
+                                ? "settings.visualization.menu.exit_full_screen"
+                                : "settings.visualization.menu.full_screen",
+                        )}
+                        onClick={(evt) => {
+                            evt.stopPropagation();
+                            void toggleFullScreen();
+                        }}
+                    >
+                        <SvgAsset iconName="arrows-pointing-out"></SvgAsset>
+                    </div>
+                    <div
+                        className="web-visualization-close"
+                        role="button"
+                        title={t("common.close")}
+                        onClick={(evt) => {
+                            evt.stopPropagation();
+                            setVisualizationOverlayVisible(false);
+                        }}
+                    >
+                        <SvgAsset iconName="x-mark"></SvgAsset>
+                    </div>
                 </div>
                 <canvas
                     ref={canvasRef}
