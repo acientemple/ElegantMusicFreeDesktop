@@ -538,7 +538,8 @@
         "fluid": "流體",
         "battery": "電池",
         "fireworks": "煙火",
-        "wireframe": "變形線框"
+        "wireframe": "變形線框",
+        "scenery": "立體場景"
       },
       "unavailable": "此音源無法可視化"
     }

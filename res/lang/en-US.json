@@ -538,7 +538,8 @@
         "fluid": "Fluid",
         "battery": "Battery",
         "fireworks": "Fireworks",
-        "wireframe": "Deforming wireframe"
+        "wireframe": "Deforming wireframe",
+        "scenery": "3D scenery"
       },
       "unavailable": "This source cannot be visualized"
     }

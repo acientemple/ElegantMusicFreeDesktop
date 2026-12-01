@@ -17,6 +17,7 @@ const effectOptions = [
     "battery",
     "fireworks",
     "wireframe",
+    "scenery",
 ];
 
 export default function Visualization() {
