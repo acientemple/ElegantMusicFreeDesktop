@@ -18,6 +18,12 @@ const effectOptions = [
     "fireworks",
     "wireframe",
     "scenery",
+    "pulse",
+    "tunnel",
+    "kaleido",
+    "ribbon",
+    "aurora",
+    "rays",
 ];
 
 export default function Visualization() {

@@ -9,6 +9,12 @@ import { createBatteryEffect } from "./battery.ts";
 import { createFireworksEffect } from "./fireworks.ts";
 import { createWireframeEffect } from "./wireframe.ts";
 import { createSceneryEffect } from "./scenery.ts";
+import { createPulseEffect } from "./pulse.ts";
+import { createTunnelEffect } from "./tunnel.ts";
+import { createKaleidoEffect } from "./kaleido.ts";
+import { createRibbonEffect } from "./ribbon.ts";
+import { createAuroraEffect } from "./aurora.ts";
+import { createRaysEffect } from "./rays.ts";
 
 /**
  * 效果注册表：id → 工厂函数。
@@ -30,6 +36,13 @@ export const effectRegistry: Record<string, () => IVisualizationEffect> = {
     // 线框组
     wireframe: createWireframeEffect,
     scenery: createSceneryEffect,
+    // 冲击组：都以节拍驱动的亮度/尺度/位置冲击为核心
+    pulse: createPulseEffect,
+    tunnel: createTunnelEffect,
+    kaleido: createKaleidoEffect,
+    ribbon: createRibbonEffect,
+    aurora: createAuroraEffect,
+    rays: createRaysEffect,
 };
 
 /** 所有效果的 id（顺序即设置页里的展示顺序） */

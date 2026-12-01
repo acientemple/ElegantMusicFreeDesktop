@@ -539,7 +539,13 @@
         "battery": "电池",
         "fireworks": "烟花",
         "wireframe": "变形线框",
-        "scenery": "立体场景"
+        "scenery": "立体场景",
+        "pulse": "脉冲冲击",
+        "tunnel": "穿梭隧道",
+        "kaleido": "万花筒",
+        "ribbon": "光带",
+        "aurora": "极光",
+        "rays": "光芒四射"
       },
       "unavailable": "此音源无法可视化"
     }
