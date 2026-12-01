@@ -16,6 +16,13 @@ export interface IEngineOptions {
     getFrame: () => IVisualization.IAudioFrame;
     /** 取当前主题配色 */
     getColors: () => IVisualization.IThemeColors;
+    /**
+     * 画面是不是不透明的（全屏时为 true）。
+     *
+     * 不透明时引擎会用主题背景色铺底 —— 窗口本身是透明窗口，
+     * 全屏时不铺底就会透出桌面壁纸。
+     */
+    getOpaque?: () => boolean;
     /** 效果工厂表 */
     registry: Record<string, () => IVisualizationEffect>;
 }
@@ -148,7 +155,31 @@ export function createEngine(
             return;
         }
 
-        ctx.clearRect(0, 0, size.width, size.height);
+        const trail = currentEffect?.trail ?? 0;
+        if (trail > 0) {
+            // 残影：不清屏，改用 destination-out 把上一帧的透明度削掉一点。
+            //
+            // 这里**不能**改用「刷一层背景色」——那在浅色主题下等于刷了层白，
+            // 再叠加上效果自己的 lighter 混合，画面会直接糊成一片纯白。
+            // 削透明度与主题深浅无关，两种主题下表现一致。
+            ctx.save();
+            ctx.globalCompositeOperation = "destination-out";
+            ctx.fillStyle = `rgba(0, 0, 0, ${trail})`;
+            ctx.fillRect(0, 0, size.width, size.height);
+            ctx.restore();
+        } else {
+            ctx.clearRect(0, 0, size.width, size.height);
+        }
+
+        // 全屏时铺一层不透明底色：窗口是透明窗口，不铺底会透出桌面壁纸
+        if (options.getOpaque?.()) {
+            ctx.save();
+            ctx.globalCompositeOperation = "destination-over";
+            ctx.fillStyle = options.getColors().background;
+            ctx.fillRect(0, 0, size.width, size.height);
+            ctx.restore();
+        }
+
         currentEffect?.render(ctx, size, options.getFrame(), options.getColors());
     };
     rafId = requestAnimationFrame(render);
