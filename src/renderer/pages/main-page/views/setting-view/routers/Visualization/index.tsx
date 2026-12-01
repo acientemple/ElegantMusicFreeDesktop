@@ -5,7 +5,7 @@ import { appWindowUtil } from "@shared/utils/renderer";
 import { isWeb } from "@/renderer/utils/is-web";
 import { setVisualizationOverlayVisible } from "@renderer/core/visualization/overlay-store";
 
-/** 可选效果：random（每首歌随机轮换）+ 8 个具体效果 */
+/** 可选效果：random（每首歌随机轮换）+ 具体效果 */
 const effectOptions = [
     "random",
     "bars",
@@ -16,6 +16,7 @@ const effectOptions = [
     "fluid",
     "battery",
     "fireworks",
+    "wireframe",
 ];
 
 export default function Visualization() {

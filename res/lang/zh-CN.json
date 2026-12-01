@@ -537,7 +537,8 @@
         "geometry": "几何",
         "fluid": "流体",
         "battery": "电池",
-        "fireworks": "烟花"
+        "fireworks": "烟花",
+        "wireframe": "变形线框"
       },
       "unavailable": "此音源无法可视化"
     }

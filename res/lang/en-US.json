@@ -537,7 +537,8 @@
         "geometry": "Geometry",
         "fluid": "Fluid",
         "battery": "Battery",
-        "fireworks": "Fireworks"
+        "fireworks": "Fireworks",
+        "wireframe": "Deforming wireframe"
       },
       "unavailable": "This source cannot be visualized"
     }

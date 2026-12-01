@@ -7,6 +7,7 @@ import { createGeometryEffect } from "./geometry.ts";
 import { createFluidEffect } from "./fluid.ts";
 import { createBatteryEffect } from "./battery.ts";
 import { createFireworksEffect } from "./fireworks.ts";
+import { createWireframeEffect } from "./wireframe.ts";
 
 /**
  * 效果注册表：id → 工厂函数。
@@ -25,6 +26,8 @@ export const effectRegistry: Record<string, () => IVisualizationEffect> = {
     // 其他组
     battery: createBatteryEffect,
     fireworks: createFireworksEffect,
+    // 线框组
+    wireframe: createWireframeEffect,
 };
 
 /** 所有效果的 id（顺序即设置页里的展示顺序） */
