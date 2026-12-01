@@ -28,10 +28,6 @@
 维护者：GitHub@[古楼亭(BaiduDock)](https://github.com/baidudock) ·
 仓库：https://github.com/acientemple/ElegantMusicFreeDesktop
 
-<p align="center">
-  <img src="./src/assets/imgs/wechat_channel1.png" height="144px" title="微信公众号" style="display:inherit;"/>
-</p>
-
 ---
 
 ## 相对上游做了哪些改进
