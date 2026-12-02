@@ -187,20 +187,3 @@ npm run package
 
 开发相关的约定、架构说明与构建发布流程见仓库里的 [`CLAUDE.md`](./CLAUDE.md)。
 
-## 支持这个项目
-
-如果你喜欢这个项目，或者希望我能持续维护下去，可以通过以下任何一种方式支持；
-
-1. Star 这个项目，分享给你身边的人；
-2. 关注公众号【一只猫头猫】获取最新信息；
-3. 给仓库提 Issue、PR，或者直接反馈使用中遇到的问题。
-
-<img src="./src/assets/imgs/wechat_channel.jpg" height="160px" title="微信公众号" style="display:inherit;"/>
-
-## 截图
-
-![screenshot](./.imgs/screenshot.png)
-
-![screenshot](./.imgs/screenshot1.png)
-
-![screenshot](./.imgs/screenshot2.png)
