@@ -15,6 +15,22 @@ import { createKaleidoEffect } from "./kaleido.ts";
 import { createRibbonEffect } from "./ribbon.ts";
 import { createAuroraEffect } from "./aurora.ts";
 import { createRaysEffect } from "./rays.ts";
+import { createRippleEffect } from "./ripple.ts";
+import { createNeonTunnelEffect } from "./neonTunnel.ts";
+import { createSilkEffect } from "./silk.ts";
+import { createStarburstEffect } from "./starburst.ts";
+import { createRadialSpectrumEffect } from "./radialSpectrum.ts";
+import { createWaveRibbonEffect } from "./waveRibbon.ts";
+import { createSpectrumFallsEffect } from "./spectrumFalls.ts";
+import { createRosePatternEffect } from "./rosePattern.ts";
+import { createPhaseLissajousEffect } from "./phaseLissajous.ts";
+import { createSpectrumCityEffect } from "./spectrumCity.ts";
+import { createBeatGridEffect } from "./beatGrid.ts";
+import { createLiquidSurfaceEffect } from "./liquidSurface.ts";
+import { createOrbitRingsEffect } from "./orbitRings.ts";
+import { createHarmonicRingsEffect } from "./harmonicRings.ts";
+import { createPitchTrailsEffect } from "./pitchTrails.ts";
+import { createSpectrumSphereEffect } from "./spectrumSphere.ts";
 
 /**
  * 效果注册表：id → 工厂函数。
@@ -43,6 +59,24 @@ export const effectRegistry: Record<string, () => IVisualizationEffect> = {
     ribbon: createRibbonEffect,
     aurora: createAuroraEffect,
     rays: createRaysEffect,
+    // 律动组：以「水的形态」和「反馈管线」为语言的一组
+    ripple: createRippleEffect,
+    neonTunnel: createNeonTunnelEffect,
+    silk: createSilkEffect,
+    starburst: createStarburstEffect,
+    radialSpectrum: createRadialSpectrumEffect,
+    waveRibbon: createWaveRibbonEffect,
+    // 旋律组：形态由「音乐在说什么」决定，而不只是「有多响」
+    spectrumFalls: createSpectrumFallsEffect,
+    rosePattern: createRosePatternEffect,
+    phaseLissajous: createPhaseLissajousEffect,
+    spectrumCity: createSpectrumCityEffect,
+    beatGrid: createBeatGridEffect,
+    liquidSurface: createLiquidSurfaceEffect,
+    orbitRings: createOrbitRingsEffect,
+    harmonicRings: createHarmonicRingsEffect,
+    pitchTrails: createPitchTrailsEffect,
+    spectrumSphere: createSpectrumSphereEffect,
 };
 
 /** 所有效果的 id（顺序即设置页里的展示顺序） */

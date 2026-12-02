@@ -26,11 +26,16 @@ const SPECTRUM_BIAS = 1.6;
  * - `frequency` 是 256 个**对数分布**的 bin（低频稀、高频密），
  *   所以横向位置用 `u^1.6` 偏置，让低频占更多宽度。
  * - 每个位置取左右各一个 bin 的最大值，避免采样点正好落在谷里。
+ *
+ * @param bias 横向偏置指数。默认 1.6（低频占更多宽度）；
+ *              传 1 则每一列在**对数频率**上等距 ——
+ *              圆形/球面布局用等距更合理，否则半边球面只对应几百赫兹。
  */
 export function sampleSpectrumProfile(
     frequency: Uint8Array,
     cols: number,
     out?: Float32Array,
+    bias: number = SPECTRUM_BIAS,
 ): Float32Array {
     const profile = out ?? new Float32Array(Math.max(0, cols));
     if (cols <= 0 || !frequency || frequency.length === 0) {
@@ -42,7 +47,7 @@ export function sampleSpectrumProfile(
         const u = cols > 1 ? col / (cols - 1) : 0;
         const center = Math.min(
             binCount - 1,
-            Math.floor(Math.pow(u, SPECTRUM_BIAS) * binCount),
+            Math.floor(Math.pow(u, bias) * binCount),
         );
 
         let peak = 0;
@@ -58,6 +63,84 @@ export function sampleSpectrumProfile(
         profile[col] = peak / 255;
     }
     return profile;
+}
+
+/* ------------------------------------------------------------------ *
+ * 频谱的「位置」与「形状」
+ * ------------------------------------------------------------------ */
+
+/**
+ * 频谱剖面里最响的那一列。
+ *
+ * 回答的是「此刻画面上哪个横向位置最该动」。
+ *
+ * 比如水波：波源不落在随机位置，而是落在**当前最响的频段**对应的横向位置上 ——
+ * 于是低频重的歌在左边荡开、高频重的歌在右边荡开，
+ * 「谁在响谁那里就荡开」这句话才成立。
+ *
+ * @returns 最响的列号；剖面为空时返回 -1
+ */
+export function spectrumPeakColumn(profile: Float32Array): number {
+    if (!profile || profile.length === 0) {
+        return -1;
+    }
+    let peakIndex = -1;
+    let peakValue = -1;
+    for (let i = 0; i < profile.length; i++) {
+        if (profile[i] > peakValue) {
+            peakValue = profile[i];
+            peakIndex = i;
+        }
+    }
+    return peakIndex;
+}
+
+/** 频谱剖面的最大能量（0..1） */
+export function spectrumPeakValue(profile: Float32Array): number {
+    if (!profile || profile.length === 0) {
+        return 0;
+    }
+    let peak = 0;
+    for (let i = 0; i < profile.length; i++) {
+        if (profile[i] > peak) {
+            peak = profile[i];
+        }
+    }
+    return peak;
+}
+
+/**
+ * 按频谱生成一圈环的半径。
+ *
+ * 环的每个角度对应一个频段：该频段越响，环在这个方向上就鼓得越出去，
+ * 于是整圈环被「咬」出一圈锯齿。
+ *
+ * @param profile 频谱剖面（0..1）
+ * @param baseRadius 基础半径
+ * @param segments 细分数
+ * @param bite 咬合深度：0 = 正圆，越大锯齿越深
+ */
+export function spectrumRingRadii(
+    profile: Float32Array,
+    baseRadius: number,
+    segments: number,
+    bite: number,
+): Float32Array {
+    const count = Math.max(3, Math.floor(segments));
+    const radii = new Float32Array(count);
+    if (!profile || profile.length === 0) {
+        radii.fill(baseRadius);
+        return radii;
+    }
+    for (let i = 0; i < count; i++) {
+        const u = i / count;
+        const index = Math.min(
+            profile.length - 1,
+            Math.floor(u * profile.length),
+        );
+        radii[i] = baseRadius * (1 + profile[index] * bite);
+    }
+    return radii;
 }
 
 /* ------------------------------------------------------------------ *

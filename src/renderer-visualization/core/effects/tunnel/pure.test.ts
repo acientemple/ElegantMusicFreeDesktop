@@ -2,10 +2,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
     buildTunnelRing,
+    buildTunnelShape,
     createTunnel,
     projectTunnelRing,
     tunnelDepthFactor,
     updateTunnel,
+    TUNNEL_BITE,
     TUNNEL_FAR,
     TUNNEL_NEAR,
     TUNNEL_SEGMENTS,
@@ -104,4 +106,41 @@ test("深度系数被夹在 0..1", () => {
 
 test("默认细分数是 48", () => {
     assert.equal(TUNNEL_SEGMENTS, 48);
+});
+
+/**
+ * 形状倍率与半径无关，一帧只算一次、给所有环复用。
+ */
+test("形状倍率是纯倍率，所有环共用一份", () => {
+    const profile = new Float32Array(64);
+    profile[10] = 1;
+    const shape = buildTunnelShape(profile, 24);
+    assert.equal(shape.length, 24);
+    // 倍率围绕 1 上下浮动
+    let max = -Infinity;
+    for (const value of shape) {
+        assert.ok(value >= 1 - 1e-6);
+        max = Math.max(max, value);
+    }
+    assert.ok(max > 1);
+});
+
+test("形状倍率与半径的乘积等于 buildTunnelRing 的结果", () => {
+    const profile = new Float32Array(64);
+    profile[10] = 0.5;
+    profile[40] = 1;
+    const shape = buildTunnelShape(profile, 32);
+    const radii = buildTunnelRing(profile, 100, 32);
+    for (let i = 0; i < 32; i++) {
+        assert.ok(Math.abs(shape[i] * 100 - radii[i]) < 1e-4);
+    }
+});
+
+test("咬合深度是可配的，默认咬得够深", () => {
+    assert.ok(TUNNEL_BITE > 0.5, `咬合深度应当明显，实得 ${TUNNEL_BITE}`);
+    const profile = new Float32Array(64);
+    profile[0] = 1;
+    const deep = buildTunnelShape(profile, 16, 1.2);
+    const shallow = buildTunnelShape(profile, 16, 0.2);
+    assert.ok(deep[0] > shallow[0]);
 });

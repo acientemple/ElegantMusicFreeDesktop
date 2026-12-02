@@ -13,7 +13,7 @@ import {
     type ISceneCamera,
     type ISceneMesh,
 } from "./scenery/pure.ts";
-import { sampleSpectrumProfile } from "./shared/pure.ts";
+import { sampleSpectrumProfile, spectrumPeakValue } from "./shared/pure.ts";
 
 /**
  * 立体场景 —— 参考 SoundSpectrum「G-Force」的视觉语言：
@@ -51,6 +51,14 @@ export function createSceneryEffect(): IVisualizationEffect {
     let particlePositions = new Float32Array(PARTICLE_COUNT * 3);
     /** 频谱剖面 */
     let profile = new Float32Array(PROFILE_COLUMNS);
+    /**
+     * 粒子自转用的「音乐时间」。
+     *
+     * 粒子按这个时间绕 Y 轴转，而这个时间的推进速度由音乐能量决定 ——
+     * 安静时粒子几乎悬停，音乐起来才被卷着跑。
+     * 直接用真实时间的话，粒子场就成了一个与音乐无关的自转木马。
+     */
+    let spinTime = 0;
 
     return {
         id: "scenery",
@@ -92,13 +100,20 @@ export function createSceneryEffect(): IVisualizationEffect {
             }
             const midEnergy =
                 midEnd > midStart ? midSum / (midEnd - midStart) : 0;
+            // 整体能量：决定粒子被卷动的速度
+            const peakEnergy = spectrumPeakValue(profile);
 
             // ── 形变与相机 ──
             deformIcosphere(mesh, profile, time, pulse);
 
-            yaw += (0.25 + midEnergy * 0.9) * dt;
-            const pitch = 0.35 * Math.sin(time * 0.3);
+            // 自转速度由中频能量决定：安静时几乎停住，音乐起来才转得起来。
+            yaw += (0.03 + midEnergy * 1.3) * dt;
+            // 相机俯仰的摆幅同样由能量决定
+            const pitch = (0.05 + midEnergy * 0.95) * Math.sin(time * 0.3);
             const radius = Math.min(size.width, size.height) * 0.28;
+
+            // 粒子自转的推进速度跟着整体能量走
+            spinTime += dt * (0.06 + peakEnergy * 1.15);
 
             const camera: ISceneCamera = {
                 yaw,
@@ -138,7 +153,7 @@ export function createSceneryEffect(): IVisualizationEffect {
             if (particlePositions.length !== PARTICLE_COUNT * 3) {
                 particlePositions = new Float32Array(PARTICLE_COUNT * 3);
             }
-            rotateParticles(field, time, particlePositions);
+            rotateParticles(field, spinTime, particlePositions);
             const particleProjection = projectScene(
                 particlePositions,
                 field.count,
@@ -207,6 +222,7 @@ export function createSceneryEffect(): IVisualizationEffect {
             lastTimestamp = 0;
             pulse = 0;
             yaw = 0;
+            spinTime = 0;
         },
     };
 }

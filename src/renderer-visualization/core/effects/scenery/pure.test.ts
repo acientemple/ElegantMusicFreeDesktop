@@ -121,6 +121,42 @@ test("形变不会累积误差（基准方向不变）", () => {
     assert.deepEqual(Array.from(mesh.vertices), first);
 });
 
+/**
+ * 表面那层流动的波纹也由能量决定。
+ *
+ * 安静的时候球面应当是光滑的 —— 球体上如果一直有涟漪在跑，
+ * 那就是「跟音乐没有关联，只是按自己的节奏在行动」。
+ */
+test("表面波纹在安静时几乎不出现，有能量时才明显", () => {
+    const mesh = buildIcosphere(1);
+    const quietProfile = new Float32Array(64);
+    const loudProfile = new Float32Array(64).fill(1);
+
+    // 同一时刻的两个相位，看顶点半径的差异有多大
+    const spreadOf = (profile: Float32Array) => {
+        deformIcosphere(mesh, profile, 0, 0);
+        const a = Array.from(
+            { length: mesh.vertices.length / 3 },
+            (_, i) => radiusOf(mesh, i),
+        );
+        deformIcosphere(mesh, profile, 0.37, 0);
+        const b = Array.from(
+            { length: mesh.vertices.length / 3 },
+            (_, i) => radiusOf(mesh, i),
+        );
+        let max = 0;
+        for (let i = 0; i < a.length; i++) {
+            max = Math.max(max, Math.abs(a[i] - b[i]));
+        }
+        return max;
+    };
+
+    assert.ok(
+        spreadOf(loudProfile) > spreadOf(quietProfile) * 3,
+        "有能量时表面波纹应当明显得多",
+    );
+});
+
 /* ------------------------------------------------------------------ *
  * projectScene
  * ------------------------------------------------------------------ */

@@ -243,8 +243,10 @@ export function deformIcosphere(
         // 赤道鼓得多、极点收得住，形状更像「有腰身的球」
         const equator = 0.55 + 0.45 * (1 - Math.abs(dy));
         const wave = 0.5 + 0.5 * Math.sin(azimuth * 3 + time * 2.2);
-        const radius =
-            1 + energy * 0.8 * equator + wave * 0.14 + beat * 0.12;
+        // 表面那层流动的波纹也由能量决定：
+        // 安静的时候球面是光滑的，有声音才被「吹」出涟漪。
+        const ripple = wave * 0.14 * (0.08 + energy * 1.6);
+        const radius = 1 + energy * 0.8 * equator + ripple + beat * 0.12;
 
         vertices[i * 3] = dx * radius;
         vertices[i * 3 + 1] = dy * radius;

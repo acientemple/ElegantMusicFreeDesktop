@@ -6,7 +6,7 @@ import {
     sampleSpectrumProfile,
 } from "./shared/pure.ts";
 import {
-    buildTunnelRing,
+    buildTunnelShape,
     createTunnel,
     projectTunnelRing,
     tunnelDepthFactor,
@@ -31,6 +31,12 @@ export function createTunnelEffect(): IVisualizationEffect {
     const impulse = createImpulseTracker();
     let profile = new Float32Array(PROFILE_COLUMNS);
     let lastTimestamp = 0;
+    /** 流动的时间（秒）：用来做确定性的冲击抖动 */
+    let time = 0;
+    /** 一帧只算一次的环形状倍率 */
+    let shape = new Float32Array(TUNNEL_SEGMENTS);
+    /** 复用的半径缓冲 */
+    let radii = new Float32Array(TUNNEL_SEGMENTS);
 
     return {
         id: "tunnel",
@@ -49,6 +55,7 @@ export function createTunnelEffect(): IVisualizationEffect {
             let dt = 0;
             if (lastTimestamp > 0 && now > lastTimestamp) {
                 dt = Math.min(0.1, (now - lastTimestamp) / 1000);
+                time += dt;
             }
             lastTimestamp = now;
 
@@ -60,8 +67,13 @@ export function createTunnelEffect(): IVisualizationEffect {
             sampleSpectrumProfile(frequency, PROFILE_COLUMNS, profile);
             const bands = computeSpectrumBands(profile);
 
-            // ── 推进速度：低频越猛冲得越快，节拍再踩一脚 ──
-            const baseSpeed = 110 + bands.low * 260 + bands.mid * 90;
+            // ── 推进速度 ──
+            //
+            // 下限压得很低：没有声音时隧道几乎停住，
+            // 音乐一来（低频越猛）它才真的往前冲。
+            // 否则不管有没有音乐，环都在以固定速度扑面而来 ——
+            // 那就成了一条自己跑的传送带，跟音乐没关系。
+            const baseSpeed = 6 + bands.low * 340 + bands.mid * 130;
             const speed = baseSpeed * (1 + state.pulse * 1.6);
             updateTunnel(tunnel, dt, speed);
 
@@ -72,8 +84,19 @@ export function createTunnelEffect(): IVisualizationEffect {
 
             // 节拍时整条隧道朝观众压过来（冲击的「尺度」维度）
             const zoom = state.zoom;
-            // 节拍时画面轻微抖动（冲击的「位置」维度）
-            const shakeOffset = state.shake * 6;
+            // 节拍时画面轻微抖动（冲击的「位置」维度）。
+            // 用确定性的快速振荡而不是随机数：抖动是节拍的回响，
+            // 该由节拍决定，不该是一段与音乐无关的噪声。
+            const shakeX = Math.sin(time * 47.3) * state.shake * 7;
+            const shakeY = Math.cos(time * 39.1) * state.shake * 5;
+
+            // 一帧只算一次形状，所有环复用
+            if (shape.length !== TUNNEL_SEGMENTS) {
+                shape = new Float32Array(TUNNEL_SEGMENTS);
+                radii = new Float32Array(TUNNEL_SEGMENTS);
+            }
+            const newShape = buildTunnelShape(profile, TUNNEL_SEGMENTS);
+            shape.set(newShape);
 
             const ordered = [...tunnel.rings].sort((a, b) => b.z - a.z);
 
@@ -83,17 +106,16 @@ export function createTunnelEffect(): IVisualizationEffect {
                 const near = 1 - depth;
                 const alpha = 0.12 + near * 0.85;
 
-                const radii = buildTunnelRing(
-                    profile,
-                    baseRadius * (0.7 + near * 0.55),
-                    TUNNEL_SEGMENTS,
-                );
+                const ringRadius = baseRadius * (0.7 + near * 0.55);
+                for (let i = 0; i < shape.length; i++) {
+                    radii[i] = shape[i] * ringRadius;
+                }
                 const points = projectTunnelRing(
                     radii,
                     ring.z,
                     zoom,
-                    cx + (Math.random() - 0.5) * shakeOffset,
-                    cy + (Math.random() - 0.5) * shakeOffset,
+                    cx + shakeX,
+                    cy + shakeY,
                 );
 
                 ctx.beginPath();
@@ -141,6 +163,7 @@ export function createTunnelEffect(): IVisualizationEffect {
             tunnel.rings = fresh.rings;
             tunnel.travel = 0;
             lastTimestamp = 0;
+            time = 0;
         },
     };
 }

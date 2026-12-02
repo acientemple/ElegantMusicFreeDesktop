@@ -1,91 +1,135 @@
 import type { IVisualizationEffect } from "../types.ts";
 import { withAlpha } from "../color.ts";
+import {
+    advectField,
+    buildVelocityField,
+    planInjection,
+    planVortices,
+    type IVelocityField,
+} from "./fluid/pure.ts";
+import { sampleSpectrumProfile } from "./shared/pure.ts";
 
 /** 流体场的分辨率（格子数） */
 const GRID_WIDTH = 32;
 const GRID_HEIGHT = 18;
+/** 频谱被切成多少段 —— 每段对应空间里的一条竖带 */
+const BAND_COUNT = 8;
+/** 每次平流的耗散系数 */
+const DISSIPATION = 0.965;
 
 /**
- * 流体涡旋 —— 魔幻组：用噪声场驱动的涡旋流动。
+ * 流体涡旋 —— 魔幻组：被频谱驱动的涡旋流动。
  *
- * 在一个低分辨率标量场上做简化流体：算旋度 → 沿旋度方向平流 →
- * 轻微耗散，再按音量与节拍注入能量。渲染时把场值映射成透明度，
- * 用大格子填色——低分辨率让流动看起来像漩涡而不是噪点。
+ * 早先这个效果在网格里**随机**撒能量，形状完全由自身的平流方程演化 ——
+ * 音乐只决定「倒多少进去」，倒到哪儿全看运气，
+ * 于是换首曲子涡旋照样长在老地方，看上去像在按自己的节奏转。
+ *
+ * 后来改成「按频段往固定竖带里注入」，位置确实跟着频谱走了，
+ * 但画面还是一坨：没有速度场，密度就只会原地堆积，
+ * 堆到极限后整屏糊成一块死色。
+ *
+ * 现在是完整的两步：
+ * 1. **速度场由频谱生成** —— 每个频段在空间里对应一个涡旋源，
+ *    强度就是该频段的能量，旋向按频段序号交替。
+ * 2. **密度场被速度场搬运** —— 密度从频谱对应的位置注入，
+ *    随后每帧沿速度场平流。
+ *
+ * 于是低音重时涡旋在左侧翻涌、高音亮时涡旋搬到右侧；
+ * 旋律换了段落，涡旋的位置、强度、大小一起变。
  */
 export function createFluidEffect(): IVisualizationEffect {
-    const field = new Float32Array(GRID_WIDTH * GRID_HEIGHT);
+    /** 密度场：被速度场搬运的标量 */
+    const density = new Float32Array(GRID_WIDTH * GRID_HEIGHT);
     const next = new Float32Array(GRID_WIDTH * GRID_HEIGHT);
-
-    /** 双线性采样 */
-    const sample = (x: number, y: number): number => {
-        const x0 = Math.floor(x);
-        const y0 = Math.floor(y);
-        const fx = x - x0;
-        const fy = y - y0;
-        const x1 = (x0 + 1) % GRID_WIDTH;
-        const y1 = (y0 + 1) % GRID_HEIGHT;
-        const cx0 = ((x0 % GRID_WIDTH) + GRID_WIDTH) % GRID_WIDTH;
-        const cy0 = ((y0 % GRID_HEIGHT) + GRID_HEIGHT) % GRID_HEIGHT;
-
-        const v00 = field[cy0 * GRID_WIDTH + cx0];
-        const v10 = field[cy0 * GRID_WIDTH + x1];
-        const v01 = field[y1 * GRID_WIDTH + cx0];
-        const v11 = field[y1 * GRID_WIDTH + x1];
-
-        return (
-            v00 * (1 - fx) * (1 - fy) +
-            v10 * fx * (1 - fy) +
-            v01 * (1 - fx) * fy +
-            v11 * fx * fy
-        );
-    };
+    /** 速度场：随频谱每帧重算 */
+    let velocity: IVelocityField = buildVelocityField(
+        [],
+        GRID_WIDTH,
+        GRID_HEIGHT,
+    );
+    /** 复用的频谱剖面 */
+    let profile = new Float32Array(BAND_COUNT * 4);
 
     return {
         id: "fluid",
         nameKey: "settings.visualization.effect.fluid",
 
         render(ctx, size, frame, colors) {
-            // 注入能量：音量越大注入越多，节拍时猛灌一口
-            const inject = frame.level * 0.85 + frame.beat * 0.6;
-            if (inject > 0.02) {
-                const count = Math.ceil(inject * 10);
-                for (let i = 0; i < count; i++) {
-                    const x = Math.floor(Math.random() * GRID_WIDTH);
-                    const y = Math.floor(Math.random() * GRID_HEIGHT);
-                    field[y * GRID_WIDTH + x] += 0.5 + Math.random() * 0.9;
+            const frequency = frame.frequency;
+            if (frequency && frequency.length) {
+                if (profile.length !== BAND_COUNT * 4) {
+                    profile = new Float32Array(BAND_COUNT * 4);
+                }
+                sampleSpectrumProfile(frequency, profile.length, profile);
+
+                // ── 1. 频谱 → 速度场 ──
+                const vortices = planVortices(
+                    profile,
+                    GRID_WIDTH,
+                    GRID_HEIGHT,
+                    BAND_COUNT,
+                );
+                velocity = buildVelocityField(
+                    vortices,
+                    GRID_WIDTH,
+                    GRID_HEIGHT,
+                    velocity,
+                );
+
+                // ── 2. 频谱 → 密度注入 ──
+                // 注入点固定在频段对应的竖带上，不加随机抖动：
+                // 随机会让同一段音乐每次播出的涡旋位置都不一样，
+                // 那就又变成「按自己的节奏行动」了。
+                const injections = planInjection(
+                    profile,
+                    GRID_WIDTH,
+                    GRID_HEIGHT,
+                    BAND_COUNT,
+                );
+                for (const injection of injections) {
+                    density[
+                        injection.row * GRID_WIDTH + injection.column
+                    ] += injection.amount * 0.22;
                 }
             }
 
-            // 平流 + 耗散
-            for (let y = 0; y < GRID_HEIGHT; y++) {
-                for (let x = 0; x < GRID_WIDTH; x++) {
-                    const index = y * GRID_WIDTH + x;
-                    const left = field[y * GRID_WIDTH + ((x - 1 + GRID_WIDTH) % GRID_WIDTH)];
-                    const right = field[y * GRID_WIDTH + ((x + 1) % GRID_WIDTH)];
-                    const up = field[((y - 1 + GRID_HEIGHT) % GRID_HEIGHT) * GRID_WIDTH + x];
-                    const down = field[((y + 1) % GRID_HEIGHT) * GRID_WIDTH + x];
+            // ── 3. 密度沿速度场平流 ──
+            advectField(
+                density,
+                next,
+                velocity,
+                GRID_WIDTH,
+                GRID_HEIGHT,
+                DISSIPATION,
+            );
 
-                    const curl = right - left - (down - up);
-
-                    // 沿旋度方向回溯采样（半拉格朗日平流）
-                    const sourceX = x - curl * 0.55;
-                    const sourceY = y + curl * 0.55;
-                    next[index] = sample(sourceX, sourceY) * 0.94;
-                }
-            }
-            field.set(next);
-
-            // 渲染：格子越大越像漩涡
+            // ── 渲染 ──
             const cellWidth = size.width / GRID_WIDTH;
             const cellHeight = size.height / GRID_HEIGHT;
 
+            // 先找出本帧的峰值，用它做归一化 ——
+            // 否则安静段落整场都暗、响的时候整场都亮，画面失去层次。
+            let peak = 0;
+            for (let i = 0; i < density.length; i++) {
+                const value = density[i];
+                if (Number.isFinite(value) && value > peak) {
+                    peak = value;
+                }
+            }
+            if (peak <= 0.001) {
+                return;
+            }
+            const normalizer = 1 / peak;
+
             for (let y = 0; y < GRID_HEIGHT; y++) {
                 for (let x = 0; x < GRID_WIDTH; x++) {
-                    const value = field[y * GRID_WIDTH + x];
-                    if (value <= 0.02) {
+                    const value = density[y * GRID_WIDTH + x];
+                    if (!Number.isFinite(value) || value <= 0.015) {
                         continue;
                     }
-                    const alpha = Math.min(0.85, value * 0.6);
+                    // 开方让暗部抬起来一些，暗部的涡旋结构才看得见
+                    const normalized = Math.sqrt(value * normalizer);
+                    const alpha = Math.min(0.85, normalized * 0.8);
                     ctx.fillStyle = withAlpha(colors.primary, alpha);
                     ctx.fillRect(
                         x * cellWidth,
@@ -98,8 +142,9 @@ export function createFluidEffect(): IVisualizationEffect {
         },
 
         reset() {
-            field.fill(0);
+            density.fill(0);
             next.fill(0);
+            velocity = buildVelocityField([], GRID_WIDTH, GRID_HEIGHT);
         },
     };
 }

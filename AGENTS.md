@@ -82,6 +82,12 @@ npm run deploy:portable            # 部署到 release/portable，可传目标�
   2. `npm run verify:conventions` —— 机械检查三语 key 一致、pure 模块零依赖
   3. `npm run verify:desktop` —— CDP 连桌面版跑真实鼠标交互
   单元测试管不到 UI / IPC / 播放链路，改共享组件（`MusicList`/`Header`/`Panel`）后务必跑第 3 条
+- **在自动化环境里跑桌面版前，先清掉 `ELECTRON_RUN_AS_NODE`**：某些宿主（如自动化工具链）
+  会往进程环境里注入 `ELECTRON_RUN_AS_NODE=1` 与 `NODE_OPTIONS`，让 `electron.exe`
+  退化成纯 Node 运行时 —— `require("electron")` 返回 `undefined`，主进程连
+  `app.whenReady()` 都到不了，表现为「启动即退、退出码 0、一行日志都没有」，
+  极易被误判成代码回归。启动前清掉即可：
+  `env -u ELECTRON_RUN_AS_NODE -u NODE_OPTIONS npm run verify:desktop`
 
 ## Commit & PR conventions
 

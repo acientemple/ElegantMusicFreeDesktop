@@ -1,4 +1,29 @@
 /**
+ * 把透明度夹到合法区间。
+ *
+ * **为什么必须夹**：canvas 的 `fillStyle` 一旦拿到非法颜色字符串
+ * （比如 `rgba(0,0,0,NaN)`），浏览器会**静默忽略这次赋值**，
+ * 保留上一次的颜色不变 —— 画面于是变成一整片同色，
+ * 而且不报任何错，极难定位。
+ *
+ * 效果里的透明度大多是从频谱算出来的，一个除零或越界就能产出 NaN。
+ * 与其指望每个效果自己都记得判 NaN，不如在这层统一兜住：
+ * 非有限值当作 0（透明），越界值夹到 [0, 1]。
+ */
+function safeAlpha(alpha: number): number {
+    if (typeof alpha !== "number" || !Number.isFinite(alpha)) {
+        return 0;
+    }
+    if (alpha < 0) {
+        return 0;
+    }
+    if (alpha > 1) {
+        return 1;
+    }
+    return alpha;
+}
+
+/**
  * 给 CSS 颜色加透明度。
  *
  * 效果需要由主题主色派生出「顶部亮、底部淡」的渐变，
@@ -8,6 +33,7 @@
  */
 export function withAlpha(color: string, alpha: number): string {
     const trimmed = (color ?? "").trim();
+    const safe = safeAlpha(alpha);
 
     if (trimmed.startsWith("#")) {
         let hex = trimmed.slice(1);
@@ -26,14 +52,14 @@ export function withAlpha(color: string, alpha: number): string {
                 !Number.isNaN(g) &&
                 !Number.isNaN(b)
             ) {
-                return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+                return `rgba(${r}, ${g}, ${b}, ${safe})`;
             }
         }
         return trimmed;
     }
 
     if (trimmed.startsWith("rgb(") && !trimmed.startsWith("rgba(")) {
-        return trimmed.replace("rgb(", "rgba(").replace(")", `, ${alpha})`);
+        return trimmed.replace("rgb(", "rgba(").replace(")", `, ${safe})`);
     }
 
     return trimmed;
@@ -48,10 +74,11 @@ export function withAlpha(color: string, alpha: number): string {
  */
 export function withHueAlpha(color: string, alpha: number): string {
     const trimmed = (color ?? "").trim();
+    const safe = safeAlpha(alpha);
     if (trimmed.startsWith("hsl(") && !trimmed.startsWith("hsla(")) {
-        return trimmed.replace("hsl(", "hsla(").replace(")", `, ${alpha})`);
+        return trimmed.replace("hsl(", "hsla(").replace(")", `, ${safe})`);
     }
-    return withAlpha(color, alpha);
+    return withAlpha(color, safe);
 }
 
 /** #rgb / #rrggbb → [r, g, b]；解析不了返回 null */
@@ -77,6 +104,19 @@ function hexToRgb(color: string): [number, number, number] | null {
         return null;
     }
     return [r, g, b];
+}
+
+/**
+ * 把主题色解析成 RGB 三元组。
+ *
+ * 需要**逐像素**着色时用得上 —— 比如频谱瀑布要把亮度写进 ImageData，
+ * 光靠 `withAlpha` 生成的 CSS 颜色字符串是做不到的。
+ *
+ * 只认 `#rgb` / `#rrggbb`；`hsl()` / `rgb()` 之类解析不了时返回 null，
+ * 由调用方决定回退方案。
+ */
+export function parseThemeColor(color: string): [number, number, number] | null {
+    return hexToRgb(color);
 }
 
 /**

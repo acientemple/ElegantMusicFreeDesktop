@@ -24,6 +24,22 @@ const effectOptions = [
     "ribbon",
     "aurora",
     "rays",
+    "ripple",
+    "neonTunnel",
+    "silk",
+    "starburst",
+    "radialSpectrum",
+    "waveRibbon",
+    "spectrumFalls",
+    "rosePattern",
+    "phaseLissajous",
+    "spectrumCity",
+    "beatGrid",
+    "liquidSurface",
+    "orbitRings",
+    "harmonicRings",
+    "pitchTrails",
+    "spectrumSphere",
 ];
 
 export default function Visualization() {

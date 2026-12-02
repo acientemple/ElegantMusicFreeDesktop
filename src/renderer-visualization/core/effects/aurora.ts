@@ -31,6 +31,14 @@ const LAYER_COUNT = 4;
 export function createAuroraEffect(): IVisualizationEffect {
     /** 流动的时间（秒） */
     let time = 0;
+    /**
+     * 光幕流动用的时间。
+     *
+     * 与 `time` 分开，是因为光幕的流速必须由音乐决定：
+     * 安静时帘子几乎停住，音乐起来才被推着走。
+     * 直接用真实时间的话，极光就是一条永远在飘的绸带，跟音乐没关系。
+     */
+    let flowTime = 0;
     /** 上一帧的时间戳（毫秒） */
     let lastTimestamp = 0;
     /** 光幕层（参数固定，不随帧变化） */
@@ -78,6 +86,10 @@ export function createAuroraEffect(): IVisualizationEffect {
             sampleSpectrumProfile(frequency, PROFILE_COLUMNS, profile);
             const drive = computeAuroraDrive(profile);
 
+            // 光幕的流速跟着低频能量走：响的时候帘子跑得快，
+            // 安静下来几乎凝固。
+            flowTime += dt * (0.1 + drive.brightness * 1.5 + pulse * 0.6);
+
             const transform = resolveAuroraTransform(
                 size.width,
                 size.height,
@@ -118,7 +130,7 @@ export function createAuroraEffect(): IVisualizationEffect {
             for (let i = 0; i < layers.length; i++) {
                 const layer = layers[i];
                 updateAuroraRibbon(ribbon, layer, size.width, size.height, {
-                    time,
+                    time: flowTime,
                     detail: drive.detail,
                     surge,
                     amplitude,
@@ -179,6 +191,7 @@ export function createAuroraEffect(): IVisualizationEffect {
 
         reset() {
             time = 0;
+            flowTime = 0;
             lastTimestamp = 0;
             profile = new Float32Array(PROFILE_COLUMNS);
             ribbon = createAuroraRibbon(PROFILE_COLUMNS);

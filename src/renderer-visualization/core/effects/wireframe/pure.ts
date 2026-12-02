@@ -178,6 +178,10 @@ export function updateWireframeGeometry(
                     ? profile[Math.min(profile.length - 1, col)]
                     : 0;
             const ridge = Math.pow(energy, 1.35);
+            // 流动波：相位随时间走，但**幅度由这一列的频谱能量决定** ——
+            // 之前它是纯时间项，安静段也在自顾自地荡，
+            // 于是「自己动」压过了「跟着音乐动」。
+            // 现在有能量的地方波才荡得起来，安静的地方几乎是平的。
             const wave =
                 0.5 + 0.5 * Math.sin(u * 7.5 - time * 1.7 + v * 3.4);
             // 两端低中间高 → 山脉感
@@ -185,7 +189,7 @@ export function updateWireframeGeometry(
                 0.35 + 0.65 * Math.pow(Math.sin(Math.PI * u), 0.6);
             const y =
                 amplitude *
-                (ridge * 1.3 + wave * 0.22) *
+                (ridge * 2.1 + wave * 0.22 * (0.15 + ridge * 1.6)) *
                 envelope *
                 depthScale *
                 beatGain;

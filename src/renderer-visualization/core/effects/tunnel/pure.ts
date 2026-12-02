@@ -29,6 +29,8 @@ export const TUNNEL_NEAR = 40;
 export const TUNNEL_FOCAL = 300;
 /** 每圈的细分数 */
 export const TUNNEL_SEGMENTS = 48;
+/** 环被频谱咬出的深度：越大，锯齿越明显 */
+export const TUNNEL_BITE = 0.75;
 
 /**
  * 建一条隧道。
@@ -74,6 +76,39 @@ export function updateTunnel(
 }
 
 /**
+ * 按频谱生成一圈环的形状倍率。
+ *
+ * 倍率与半径无关，可以一帧算一次、给所有环复用 ——
+ * 26 圈环每帧各采样一遍频谱纯属浪费。
+ *
+ * @param profile 频谱剖面（0..1）
+ * @param segments 细分数
+ * @param bite 咬合深度：0 = 正圆，越大锯齿越深
+ */
+export function buildTunnelShape(
+    profile: Float32Array,
+    segments: number = TUNNEL_SEGMENTS,
+    bite: number = TUNNEL_BITE,
+): Float32Array {
+    const count = Math.max(3, Math.floor(segments));
+    const shape = new Float32Array(count);
+    if (!profile || profile.length === 0) {
+        shape.fill(1);
+        return shape;
+    }
+
+    for (let i = 0; i < count; i++) {
+        const u = i / count;
+        const index = Math.min(
+            profile.length - 1,
+            Math.floor(u * profile.length),
+        );
+        shape[i] = 1 + profile[index] * bite;
+    }
+    return shape;
+}
+
+/**
  * 按频谱生成一圈环的形状。
  *
  * 环的每个角度对应一个频段：该频段越响，环在这个方向上就鼓得越出去，
@@ -89,21 +124,10 @@ export function buildTunnelRing(
     baseRadius: number,
     segments: number = TUNNEL_SEGMENTS,
 ): Float32Array {
-    const count = Math.max(3, Math.floor(segments));
-    const radii = new Float32Array(count);
-    if (!profile || profile.length === 0) {
-        radii.fill(baseRadius);
-        return radii;
-    }
-
-    for (let i = 0; i < count; i++) {
-        const u = i / count;
-        const index = Math.min(
-            profile.length - 1,
-            Math.floor(u * profile.length),
-        );
-        const energy = profile[index];
-        radii[i] = baseRadius * (1 + energy * 0.42);
+    const shape = buildTunnelShape(profile, segments);
+    const radii = new Float32Array(shape.length);
+    for (let i = 0; i < shape.length; i++) {
+        radii[i] = shape[i] * baseRadius;
     }
     return radii;
 }

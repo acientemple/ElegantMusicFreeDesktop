@@ -103,9 +103,26 @@ export function createWireframeEffect(): IVisualizationEffect {
             const amplitude =
                 size.height *
                 (0.16 + 0.14 * Math.min(1, frame.level * 2.5));
-            // 相机在 ±20° 之间缓慢摆动，永远不转到背面
+            // 相机在 ±20° 之间缓慢摆动，永远不转到背面。
+            // 摆动的**幅度由频谱能量决定**：音乐一停，相机就基本不动了 ——
+            // 之前它是纯时间项，无论有没有音乐都在晃，
+            // 「自己动」因此压过了「跟着音乐动」。
+            let profileEnergy = 0;
+            for (let i = 0; i < profile.length; i++) {
+                if (profile[i] > profileEnergy) {
+                    profileEnergy = profile[i];
+                }
+            }
+            const sway =
+                0.25 +
+                0.75 *
+                    Math.min(
+                        1,
+                        profileEnergy * 1.4 + frame.level * 0.5,
+                    );
             const rotation =
-                0.32 * Math.sin(time * 0.22) + 0.06 * Math.sin(time * 0.11);
+                sway *
+                (0.32 * Math.sin(time * 0.22) + 0.06 * Math.sin(time * 0.11));
 
             updateWireframeGeometry(geometry, {
                 rows,

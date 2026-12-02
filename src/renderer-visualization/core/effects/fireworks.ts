@@ -1,5 +1,11 @@
 import type { IVisualizationEffect } from "../types.ts";
 import { shiftHue, withAlpha } from "../color.ts";
+import {
+    planExplosion,
+    smoothPeakPosition,
+    sparkVelocity,
+} from "./fireworks/pure.ts";
+import { buildMelodyProfile } from "./melody/pure.ts";
 
 interface ISpark {
     x: number;
@@ -17,40 +23,91 @@ interface IExplosion {
     sparks: ISpark[];
 }
 
+/** 两次爆炸之间的最小间隔（毫秒）—— 免得密集节拍下炸成一片 */
+const MIN_EXPLOSION_GAP = 140;
+
 /**
  * 烟花 —— 鼓点处炸开的粒子火花。
  *
- * 每个爆炸 30~60 个粒子，按随机方向飞散、受重力下拉、透明度随寿命衰减。
+ * 早先这个效果只在节拍时炸一次，**炸点位置、粒子数、初速全是随机数** ——
+ * 音乐换不换曲子，它都在同样几个地方炸同样大的烟花。
+ *
+ * 现在**炸点与规模由频谱决定**：
+ * 最响的频段在频谱的哪一端，烟花就在画面哪一侧炸；
+ * 低频越猛炸得越满，高频越多火星飞得越散；
+ * 音色越亮（谱心越右），烟花的色相越偏冷。
+ * 粒子自身的散布方向仍然随机 —— 那是烟花本来的随机性，
+ * 但「在哪炸、炸多大」跟着音乐走。
  */
 export function createFireworksEffect(): IVisualizationEffect {
     let explosions: IExplosion[] = [];
     let lastBeatAt = 0;
+    /** 平滑后的峰值频段位置（炸点的横向依据） */
+    let smoothedPeak = 0;
+    /** 上一帧频谱（算谱流量与起音用） */
+    let previousSpectrum: Uint8Array | null = null;
+    /** 上一帧时间戳（毫秒） */
+    let lastTimestamp = 0;
 
     return {
         id: "fireworks",
         nameKey: "settings.visualization.effect.fireworks",
 
         render(ctx, size, frame, colors) {
+            const now = typeof performance !== "undefined" ? performance.now() : 0;
+            const dt =
+                lastTimestamp > 0 && now > lastTimestamp
+                    ? Math.min(0.1, (now - lastTimestamp) / 1000)
+                    : 0;
+            lastTimestamp = now;
+
+            // ── 旋律特征 ──
+            const profile = buildMelodyProfile(
+                frame.frequency,
+                previousSpectrum,
+            );
+            if (frame.frequency && frame.frequency.length) {
+                previousSpectrum = new Uint8Array(frame.frequency);
+            }
+            // 峰值位置平滑：炸点跟着旋律游走，而不是每帧乱跳
+            smoothedPeak = smoothPeakPosition(
+                smoothedPeak,
+                profile.peakPosition,
+                dt,
+            );
+
             // 只在节拍**刚触发**时炸一次（用时间戳去重，避免每帧重复炸）
             if (frame.beat > 0.5) {
-                const now = Date.now();
-                if (now - lastBeatAt > 120) {
-                    lastBeatAt = now;
-                    const count = 30 + Math.floor(Math.random() * 30);
-                    const x = size.width * (0.2 + Math.random() * 0.6);
-                    const y = size.height * (0.15 + Math.random() * 0.45);
-                    const hue = (Math.random() - 0.5) * 140;
+                const stamp = Date.now();
+                if (stamp - lastBeatAt > MIN_EXPLOSION_GAP) {
+                    lastBeatAt = stamp;
+
+                    // **爆炸方案由音乐决定**：位置、规模、速度、色相
+                    const plan = planExplosion(
+                        smoothedPeak,
+                        profile.low,
+                        profile.mid,
+                        profile.high,
+                        profile.centroid,
+                    );
+                    const x = size.width * plan.x;
+                    const y = size.height * plan.y;
+                    const count = plan.count;
                     const sparks: ISpark[] = [];
                     for (let i = 0; i < count; i++) {
-                        const angle = (i / count) * Math.PI * 2 + Math.random() * 0.2;
-                        const speed = 60 + Math.random() * 130;
+                        const angle =
+                            (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.3;
+                        const { vx, vy } = sparkVelocity(
+                            angle,
+                            plan.speed * (0.55 + Math.random() * 0.75),
+                        );
                         sparks.push({
                             x,
                             y,
-                            vx: Math.cos(angle) * speed,
-                            vy: Math.sin(angle) * speed,
+                            vx,
+                            vy,
                             life: 1,
-                            hue: hue + (Math.random() - 0.5) * 40,
+                            hue: plan.hue + (Math.random() - 0.5) * 40,
                             size: 1.2 + Math.random() * 2,
                         });
                     }
@@ -93,6 +150,9 @@ export function createFireworksEffect(): IVisualizationEffect {
         reset() {
             explosions = [];
             lastBeatAt = 0;
+            smoothedPeak = 0;
+            previousSpectrum = null;
+            lastTimestamp = 0;
         },
     };
 }

@@ -5,6 +5,9 @@ import {
     computeSpectrumBands,
     createImpulseTracker,
     sampleSpectrumProfile,
+    spectrumPeakColumn,
+    spectrumPeakValue,
+    spectrumRingRadii,
 } from "./pure.ts";
 
 test("clamp 把数值夹在区间内", () => {
@@ -96,6 +99,82 @@ test("频谱分段：剖面太短也不会算出 NaN", () => {
             );
         }
     }
+});
+
+/* ------------------------------------------------------------------ *
+ * 频谱的位置与形状
+ * ------------------------------------------------------------------ */
+
+test("频谱峰值列指向能量最大的那一列", () => {
+    const profile = new Float32Array(64);
+    profile[40] = 0.9;
+    assert.equal(spectrumPeakColumn(profile), 40);
+    assert.ok(Math.abs(spectrumPeakValue(profile) - 0.9) < 1e-6);
+});
+
+test("空频谱没有峰值列", () => {
+    assert.equal(spectrumPeakColumn(new Float32Array(0)), -1);
+    assert.equal(spectrumPeakValue(new Float32Array(0)), 0);
+});
+
+/**
+ * 峰值列的用处是「谁在响谁那里就动」。
+ *
+ * 低频重的谱型与高频重的谱型，峰值列必须落在不同的地方，
+ * 否则效果按峰值定位的设计就废了。
+ */
+test("低频谱与高频谱的峰值列不同", () => {
+    const low = new Float32Array(64);
+    low[6] = 1;
+    const high = new Float32Array(64);
+    high[48] = 1;
+    assert.notEqual(spectrumPeakColumn(low), spectrumPeakColumn(high));
+});
+
+test("频谱咬环：没有能量时是正圆，有能量时鼓出去", () => {
+    const empty = spectrumRingRadii(new Float32Array(64), 100, 32, 0.75);
+    const loud = spectrumRingRadii(new Float32Array(64).fill(1), 100, 32, 0.75);
+    for (const radius of empty) {
+        assert.ok(Math.abs(radius - 100) < 1e-5);
+    }
+    for (const radius of loud) {
+        assert.ok(radius > 100);
+    }
+});
+
+test("频谱咬环：细分数不够时也会兜住", () => {
+    const radii = spectrumRingRadii(new Float32Array(64), 100, 1, 0.75);
+    assert.ok(radii.length >= 3);
+});
+
+test("频谱咬环：空频谱返回一圈等半径", () => {
+    const radii = spectrumRingRadii(new Float32Array(0), 100, 16, 0.75);
+    assert.equal(radii.length, 16);
+    for (const radius of radii) {
+        assert.ok(Math.abs(radius - 100) < 1e-5);
+    }
+});
+
+/**
+ * 偏置指数决定「横向位置 ↔ 频率」的映射方式。
+ *
+ * 横向频谱图用 1.6（低频占更多宽度）；
+ * 圆形/球面布局必须用 1（在对数频率上等距），
+ * 否则半边球面只对应几百赫兹，真正会动的方向只剩一小块。
+ */
+test("偏置取 1 时每一列在对数频率上等距", () => {
+    const frequency = new Uint8Array(256);
+    frequency[128] = 255;
+    const biased = sampleSpectrumProfile(frequency, 256);
+    const linear = sampleSpectrumProfile(frequency, 256, undefined, 1);
+    assert.ok(
+        linear.indexOf(Math.max(...linear)) > 120,
+        `线性映射下峰值应当落在中间偏右，实得 ${linear.indexOf(Math.max(...linear))}`,
+    );
+    assert.ok(
+        biased.indexOf(Math.max(...biased)) > linear.indexOf(Math.max(...linear)),
+        "u^1.6 偏置会把峰值往左推",
+    );
 });
 
 /* ------------------------------------------------------------------ *

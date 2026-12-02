@@ -319,7 +319,7 @@
     "update_open_download_page": "打開下載頁",
     "update_downloading": "正在下載",
     "update_cancel": "取消下載",
-    "update_downloaded": "下載完成，點擊「立即安裝」繼續",
+    "update_downloaded": "下載完成，正在安裝…",
     "update_install_now": "立即安裝",
     "update_installing": "即將退出應用並安裝…",
     "update_later": "稍後",
@@ -362,7 +362,9 @@
     "karaoke_preset_karaoke": "卡拉OK",
     "karaoke_preset_instrumental": "純伴奏",
     "karaoke_karaoke_tag": "伴唱",
-    "karaoke_mv_tag": "MV"
+    "karaoke_mv_tag": "MV",
+    "update_needs_admin": "程式安裝在系統目錄，安裝時系統會彈出管理員權限確認，請允許後等待更新完成。",
+    "update_auto_install": "下載完成後將自動結束並覆蓋安裝，無需手動操作。"
   },
   "panel": {
     "play_list_song_num": "播放清單（{{number}} 首歌曲）",
@@ -547,7 +549,23 @@
         "kaleido": "萬花筒",
         "ribbon": "光帶",
         "aurora": "極光",
-        "rays": "光芒四射"
+        "rays": "光芒四射",
+        "ripple": "水波蕩漾",
+        "neonTunnel": "霓虹光隧",
+        "silk": "極光綢緞",
+        "starburst": "星塵脈衝",
+        "radialSpectrum": "環形頻譜",
+        "waveRibbon": "聲波綢帶",
+        "spectrumFalls": "頻譜瀑布",
+        "rosePattern": "聲紋玫瑰",
+        "phaseLissajous": "相位李薩如",
+        "spectrumCity": "頻譜都市",
+        "beatGrid": "律動方格",
+        "liquidSurface": "液態波面",
+        "orbitRings": "軌道環帶",
+        "harmonicRings": "諧波環帶",
+        "pitchTrails": "音高軌跡",
+        "spectrumSphere": "頻譜球"
       },
       "size_label": "尺寸",
       "size": {
