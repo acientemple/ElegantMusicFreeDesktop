@@ -1,5 +1,9 @@
 import { compare } from "compare-versions";
 
+import { normalizeVersion } from "./version/pure.ts";
+
+export { normalizeVersion } from "./version/pure.ts";
+
 export interface IGithubAsset {
     name: string;
     browser_download_url: string;
@@ -39,10 +43,6 @@ export const assetKindPriority: Record<string, string[]> = {
     "darwin-x64": ["dmg"],
     "linux-amd64": ["deb", "rpm"],
 };
-
-export function normalizeVersion(version: string) {
-    return (version ?? "").trim().replace(/^v/i, "");
-}
 
 export function isNewerThan(candidate: string, current: string) {
     try {
