@@ -4,12 +4,12 @@
 ; 发版流程：更新 payload → 上传到新 tag 的 Release → 修改下方 PayloadTag/PayloadName/MyAppVersion → 重新编译。
 
 #define MyAppName "MusicFree"
-#define MyAppVersion "0.0.8"
+#define MyAppVersion "1.0.0-beta.6"
 #define MyAppPublisher "acientemple"
 #define MyAppURL "https://github.com/baidudock/ElegantMusicFreeDesktop"
 #define MyAppExeName "MusicFree.exe"
 #ifndef PayloadTag
-  #define PayloadTag "v0.0.8-custom.1"
+  #define PayloadTag "mf-v1.0.0-beta.6"
 #endif
 #ifndef PayloadName
   #define PayloadName "MusicFree-payload.7z"
@@ -43,13 +43,13 @@ Name: "chinesesimplified"; MessagesFile: "languages\ChineseSimplified.isl"
 
 [CustomMessages]
 english.DownloadTitle=Downloading MusicFree program files...
-english.DownloadDesc=Downloading the program package (about 67 MB) from GitHub. Please keep your network connected.
+english.DownloadDesc=Downloading the program package (about 69 MB) from GitHub. Please keep your network connected.
 english.DownloadFailed=Download failed:%n%n%1%n%nPlease check your network connection and try again. If you are in mainland China, a proxy may be required to reach GitHub.
 english.DownloadAborted=Download cancelled. Installation aborted.
 english.ExtractFailed=Extraction failed (error code %1). The downloaded package may be corrupted. Please try again.
 english.VerifyFailed=Installation verification failed: MusicFree.exe not found after extraction.
 chinesesimplified.DownloadTitle=正在下载 MusicFree 程序文件……
-chinesesimplified.DownloadDesc=正在从 GitHub 下载程序包（约 67MB），请保持网络通畅。
+chinesesimplified.DownloadDesc=正在从 GitHub 下载程序包（约 69MB），请保持网络通畅。
 chinesesimplified.DownloadFailed=下载失败：%n%n%1%n%n请检查网络连接后重试。大陆网络可能需要代理才能访问 GitHub。
 chinesesimplified.DownloadAborted=已取消下载，安装中止。
 chinesesimplified.ExtractFailed=解压失败（错误码 %1），下载的程序包可能已损坏，请重试。
@@ -99,7 +99,7 @@ begin
   DownloadPage.Clear;
   DownloadPage.SetText(CustomMessage('DownloadTitle'), CustomMessage('DownloadDesc'));
   DownloadPage.Add(PayloadURL, 'payload.7z',
-    '56221591be4ed2f7f9517293f8ad191b8bd91d49ba24ba60f25646b6b4f545f3');
+    'aefecea61ee79b5d16661a1476cf8391332d6bd0902d7c63b0909825057f145c');
   DownloadPage.Show;
   try
     try

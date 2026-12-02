@@ -319,7 +319,7 @@
     "update_open_download_page": "Open Download Page",
     "update_downloading": "Downloading",
     "update_cancel": "Cancel Download",
-    "update_downloaded": "Download finished, click \"Install Now\" to continue",
+    "update_downloaded": "Download finished, installing…",
     "update_install_now": "Install Now",
     "update_installing": "The app will exit and install…",
     "update_later": "Later",
@@ -362,7 +362,9 @@
     "karaoke_preset_karaoke": "Karaoke",
     "karaoke_preset_instrumental": "Instrumental",
     "karaoke_karaoke_tag": "Guide Vocal",
-    "karaoke_mv_tag": "MV"
+    "karaoke_mv_tag": "MV",
+    "update_needs_admin": "The app is installed in a system directory. Windows will ask for administrator permission during installation — please allow it and wait for the update to finish.",
+    "update_auto_install": "The app will close and overwrite itself once the download finishes. No manual action is needed."
   },
   "panel": {
     "play_list_song_num": "Playlist ({{number}} songs)",
@@ -547,7 +549,23 @@
         "kaleido": "Kaleidoscope",
         "ribbon": "Light ribbon",
         "aurora": "Aurora",
-        "rays": "Sunburst rays"
+        "rays": "Sunburst rays",
+        "ripple": "Ripple water",
+        "neonTunnel": "Neon tunnel",
+        "silk": "Aurora silk",
+        "starburst": "Starburst pulse",
+        "radialSpectrum": "Radial spectrum",
+        "waveRibbon": "Wave ribbon",
+        "spectrumFalls": "Spectrum falls",
+        "rosePattern": "Wave rose",
+        "phaseLissajous": "Phase lissajous",
+        "spectrumCity": "Spectrum city",
+        "beatGrid": "Beat grid",
+        "liquidSurface": "Liquid surface",
+        "orbitRings": "Orbit rings",
+        "harmonicRings": "Harmonic rings",
+        "pitchTrails": "Pitch trail",
+        "spectrumSphere": "Spectrum sphere"
       },
       "size_label": "Size",
       "size": {
