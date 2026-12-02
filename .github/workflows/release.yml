@@ -90,17 +90,24 @@ jobs:
       contents: write
     steps:
       # 这里要 git push 回 master，所以保留默认的凭证持久化。
+      # push 之前必须重新拉取 master：checkout 拿到的是快照，期间 master
+      # 可能已被别的提交推进过（上次发版就因此被拒：fatal error in
+      # commit_refs_rules）。rebase 到最新 master 上再推。
       - uses: actions/checkout@v4
         with:
           ref: master
           fetch-depth: 0
+          persist-credentials: true
+      - name: 同步最新 master
+        run: git pull --rebase origin master
       - uses: actions/download-artifact@v4
         with:
           name: portable
           path: ./dist
 
-      # 只发布便携版：安装版需要 Inno Setup 的 AppId（上游的 secret，fork 里没有），
-      # 而且应用内的自动安装本来就只对便携版生效。
+      # CI 只产出便携版：安装包需要 Inno Setup（上游的 AppId secret 在 fork
+      # 里没有），由本地构建后手动补传到同一个 Release。
+      # 便携版的资产名是更新器的硬契约，改了名字应用内就找不到可安装包。
       - name: 创建 Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -119,6 +126,8 @@ jobs:
 
       # version.json 是应用内「检查更新」读的文件（master 分支上的 raw 地址）。
       # 版本号和下载地址必须跟着 Release 一起更新，否则更新检查永远停在旧版本。
+      # changeLog 取 Release 正文的非空行（上限 50 行，与更新器的
+      # parseChangeLog 上限一致），别截到 5 行 —— 更新弹窗里只剩标题没有内容。
       - name: 更新 release/version.json 并回写 master
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -130,7 +139,7 @@ jobs:
             --arg v "$VERSION" \
             --arg u "https://github.com/${{ github.repository }}/releases/tag/$TAG" \
             --arg b "$BODY" \
-            '{version: $v, changeLog: ($b | split("\n") | map(select(length > 0)) | .[:5]), download: [$u]}' \
+            '{version: $v, changeLog: ($b | split("\n") | map(select(length > 0)) | .[:50]), download: [$u]}' \
             > release/version.json
           cat release/version.json
 
@@ -141,5 +150,10 @@ jobs:
             echo "version.json 无变化，跳过提交"
           else
             git commit -m "chore(release): 版本信息更新到 $VERSION"
-            git push origin HEAD:master
+            # 推送可能被仓库保护规则或并发提交挡下，重试一次；
+            # 仍失败就明确报错，不要让发版流程静默地缺一次 version.json 更新。
+            if ! git push origin HEAD:master; then
+              echo "::warning::version.json 推送失败，重试一次"
+              git pull --rebase origin master && git push origin HEAD:master
+            fi
           fi

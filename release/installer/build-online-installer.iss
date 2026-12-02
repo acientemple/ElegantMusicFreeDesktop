@@ -4,12 +4,12 @@
 ; 发版流程：更新 payload → 上传到新 tag 的 Release → 修改下方 PayloadTag/PayloadName/MyAppVersion → 重新编译。
 
 #define MyAppName "MusicFree"
-#define MyAppVersion "1.0.0-beta.6"
+#define MyAppVersion "1.0.0-beta.7"
 #define MyAppPublisher "acientemple"
 #define MyAppURL "https://github.com/baidudock/ElegantMusicFreeDesktop"
 #define MyAppExeName "MusicFree.exe"
 #ifndef PayloadTag
-  #define PayloadTag "mf-v1.0.0-beta.6"
+  #define PayloadTag "mf-v1.0.0-beta.7"
 #endif
 #ifndef PayloadName
   #define PayloadName "MusicFree-payload.7z"
@@ -99,7 +99,7 @@ begin
   DownloadPage.Clear;
   DownloadPage.SetText(CustomMessage('DownloadTitle'), CustomMessage('DownloadDesc'));
   DownloadPage.Add(PayloadURL, 'payload.7z',
-    'aefecea61ee79b5d16661a1476cf8391332d6bd0902d7c63b0909825057f145c');
+    'ce14c3d8e6b08486c6a65f9522202637a2ba603b35ae72edae91a6cfdcae869d');
   DownloadPage.Show;
   try
     try

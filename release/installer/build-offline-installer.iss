@@ -10,7 +10,7 @@
 ; 前置：先跑 npm run package，产物在 ../../out/MusicFree-win32-x64
 
 #define MyAppName "MusicFree"
-#define MyAppVersion "1.0.0-beta.6"
+#define MyAppVersion "1.0.0-beta.7"
 #define MyAppPublisher "acientemple"
 #define MyAppURL "https://github.com/baidudock/ElegantMusicFreeDesktop"
 #define MyAppExeName "MusicFree.exe"

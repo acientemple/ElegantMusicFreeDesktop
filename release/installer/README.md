@@ -5,8 +5,8 @@
 
 | 文件 | 体积 | 说明 |
 | --- | --- | --- |
-| `MusicFreeSetup-Online-1.0.0-beta.6.exe` | 约 2.3MB | **在线安装器 stub**：安装时从本仓库的 GitHub Release 下载完整程序包 `MusicFree-payload.7z` 再解压 |
-| `build-offline-installer.iss` | 编译产物约 79MB | **离线安装器**：把程序直接打进安装包，可离线安装。产物 `MusicFreeSetup-1.0.0-beta.6.exe` 作为 Release 资产发布，不入库（单文件太大） |
+| `MusicFreeSetup-Online-1.0.0-beta.7.exe` | 约 2.3MB | **在线安装器 stub**：安装时从本仓库的 GitHub Release 下载完整程序包 `MusicFree-payload.7z` 再解压 |
+| `build-offline-installer.iss` | 编译产物约 79MB | **离线安装器**：把程序直接打进安装包，可离线安装。产物 `MusicFreeSetup-1.0.0-beta.7.exe` 作为 Release 资产发布，不入库（单文件太大） |
 
 ## 为什么在线安装器用 stub
 
@@ -17,13 +17,13 @@
 
 ## 使用
 
-1. 双击 `MusicFreeSetup-Online-1.0.0-beta.6.exe`。
+1. 双击 `MusicFreeSetup-Online-1.0.0-beta.7.exe`。
 2. 保持联网，向导会自动下载程序包（约 69MB，走 GitHub CDN；**大陆网络直连失败时请开代理**）。
 3. 选择安装方式：管理员安装到 Program Files，或免管理员安装到用户目录。
 4. 安装完成后可直接启动 MusicFree。
 
 payload 固定下载地址（写死在 `.iss` 里）：
-`https://github.com/baidudock/ElegantMusicFreeDesktop/releases/download/mf-v1.0.0-beta.6/MusicFree-payload.7z`
+`https://github.com/baidudock/ElegantMusicFreeDesktop/releases/download/mf-v1.0.0-beta.7/MusicFree-payload.7z`
 
 ## 构建 / 发版流程（维护者）
 
@@ -72,17 +72,29 @@ payload 固定下载地址（写死在 `.iss` 里）：
 - `7z\7zr.exe` —— 7-Zip 独立控制台版（LGPL，许可证 `7z\License.txt`），编译进 stub，安装时释放解压 payload。
 - `languages\ChineseSimplified.isl` —— Inno Setup 官方仓库的非官方简中翻译（jrsoftware/issrc，tag is-6_7_3）。
 
-## 实测体积与耗时（2026-12-02，v1.0.0-beta.6）
+## 实测体积与耗时（2026-12-02，v1.0.0-beta.7）
 
 | 项 | 实测 |
 | --- | --- |
-| 打包产物（未压缩） | 274MB / 1588 文件 |
-| `MusicFree-payload.7z`（LZMA2 固体压缩） | **68.5MB** |
+| 打包产物（未压缩） | 278MB / 1588 文件 |
+| `MusicFree-payload.7z`（LZMA2 固体压缩） | **68.5MB**（71,844,384 字节） |
+| 便携 zip | **110.6MB**（116,016,740 字节） |
 | 在线 stub | **2.27MB** |
-| 离线安装器 | **79.4MB** |
+| 离线安装器 | **79.3MB**（83,214,047 字节） |
 
-payload SHA256：`AEFECEA61EE79B5D16661A1476CF8391332D6BD0902D7C63B0909825057F145C`
+payload SHA256：`CE14C3D8E6B08486C6A65F9522202637A2BA603B35AE72EDAE91A6CFDCAE869D`
 （已写死在 stub 的 `DownloadPage.Add` 第三参数，Inno 下载后自动校验，不符即中止安装。）
+
+## 打 payload 时的三个坑
+
+- **7z 是「追加」不是「重建」**：目标文件已存在时 `7zr a` 会往旧归档里加内容，
+  产出的包会含旧版本甚至把归档文件自己打进去。**每次打之前先删掉旧的**。
+- **`.\*` 在 PowerShell 里不会被展开**：7-Zip 收到的是字面量 `.\*`，会报
+  「系统找不到指定的文件」。用 `Get-ChildItem` 拿到文件列表再传进去，
+  或在 Bash 里用 `"./*"`。
+- **Electron 会在打包目录里写 `.log`**：打包完应用若被启动过，源目录顶层会多出
+  一个 `.log`（本例 226MB），`-xr!debug.log` 匹配不到它。要用 `-xr!*.log` 排除，
+  否则 payload 会膨胀到 279MB。
 
 ## 卸载行为
 
