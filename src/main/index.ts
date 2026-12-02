@@ -24,6 +24,7 @@ import updater from "@main/updater";
 import messageBus from "@shared/message-bus/main";
 import shortCut from "@shared/short-cut/main";
 import voidCallback from "@/common/void-callback";
+import { resolveChromiumProxy, shouldBypassEnvProxy } from "./proxy-config/pure.ts";
 
 // 开发调试：设 MUSICFREE_DEBUG_PORT=9223 可开启 CDP 远程调试端口
 if (process.env.MUSICFREE_DEBUG_PORT) {
@@ -282,24 +283,36 @@ async function bootstrap() {
 
 
 function handleProxy(enabled: boolean, host?: string | null, port?: string | null, username?: string | null, password?: string | null) {
-    try {
-        if (!enabled) {
-            axios.defaults.httpAgent = undefined;
-            axios.defaults.httpsAgent = undefined;
-        } else if (host) {
-            const proxyUrl = new URL(host);
-            proxyUrl.port = port;
-            proxyUrl.username = username;
-            proxyUrl.password = password;
-            const agent = new HttpsProxyAgent(proxyUrl);
+    const input = { enabled, host, port, username, password };
+    let agent: HttpsProxyAgent<string> | undefined;
 
-            axios.defaults.httpAgent = agent;
-            axios.defaults.httpsAgent = agent;
-        } else {
-            throw new Error("Unknown Host");
+    try {
+        if (enabled && host) {
+            const proxyUrl = new URL(host);
+            // 用户填写的 host 可能没有协议（如 "127.0.0.1"），
+            // 与 proxy-config/pure.ts 保持一致，按 http 代理补全。
+            const normalized = /^https?:\/\//i.test(host) ? proxyUrl : new URL(`http://${host}`);
+            if (port) normalized.port = port;
+            if (username) normalized.username = encodeURIComponent(username);
+            if (password) normalized.password = encodeURIComponent(password);
+            agent = new HttpsProxyAgent(normalized);
         }
     } catch (e) {
-        axios.defaults.httpAgent = undefined;
-        axios.defaults.httpsAgent = undefined;
+        logger.logError("[proxy] 代理配置无效，回退直连", e as Error);
+        agent = undefined;
     }
+
+    // Node 侧：显式关闭环境变量代理，避免 HTTP_PROXY/HTTPS_PROXY 静默生效。
+    axios.defaults.httpAgent = agent;
+    axios.defaults.httpsAgent = agent;
+    axios.defaults.proxy = shouldBypassEnvProxy(input) ? false : undefined;
+
+    // Chromium 侧：渲染进程用 new Audio() 加载音源直链，走的是系统代理。
+    // 关闭应用代理时强制 direct，即可在「智能模式」VPN 下让音源直连国内 CDN。
+    const chromiumConfig = agent
+        ? resolveChromiumProxy(input)
+        : { mode: "direct" as const };
+    session.defaultSession.setProxy(chromiumConfig).catch((e) => {
+        logger.logError("[proxy] Chromium 代理设置失败", e as Error);
+    });
 }
