@@ -5,6 +5,9 @@
 #   提交本身就会把路径写进 commit message）。--replace-text 只作用于
 #   blob，不处理 commit message，需要单独清理。
 #
+# 注意：
+#   filter-repo 传给回调的 message 是 bytes，需按 bytes 处理并原样返回。
+#
 # 用法：
 #   git filter-repo --force --message-callback scripts/privacy-message-callback.py ...
 
@@ -22,7 +25,8 @@ MESSAGE_REPLACEMENTS = [
 ]
 
 for _old, _new in MESSAGE_REPLACEMENTS:
-    if _old in message:
-        message = message.replace(_old.encode(), _new.encode())
+    _old_b = _old.encode("utf-8")
+    if _old_b in message:
+        message = message.replace(_old_b, _new.encode("utf-8"))
 
 return message
