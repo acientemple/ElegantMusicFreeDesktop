@@ -94,7 +94,12 @@ export default function Update(props: IUpdateProps) {
             }
             setErrorMessage(e?.message ?? String(e));
             setState("error");
+            return;
         }
+        // 下载完成直接进入安装：按钮写的就是「下载并安装」，
+        // 不该再让用户多点一次。安装由主进程接管，应用会自动退出。
+        setState("ready");
+        await startInstall();
     };
 
     const cancelDownload = async () => {
@@ -175,6 +180,14 @@ export default function Update(props: IUpdateProps) {
                         </div>
                     ) : null}
 
+                    {update.needsAdmin ? (
+                        <div className="update-warning">
+                            <div className="warning-desc">
+                                {t("modal.update_needs_admin")}
+                            </div>
+                        </div>
+                    ) : null}
+
                     {state === "downloading" ? (
                         <div className="update-progress">
                             <div className="bar">
@@ -236,6 +249,9 @@ export default function Update(props: IUpdateProps) {
                     ) : null}
                 </div>
                 <div className="divider"></div>
+                {state === "idle" && update.installable ? (
+                    <div className="update-hint">{t("modal.update_auto_install")}</div>
+                ) : null}
                 <div className="footer-options">
                     {state === "idle" ? (
                         <>

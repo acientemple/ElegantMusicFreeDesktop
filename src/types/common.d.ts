@@ -22,8 +22,10 @@ declare namespace ICommon {
       assetName?: string;
       /** 资产大小（字节） */
       assetSize?: number;
-      /** 当前环境是否支持一键安装 */
-      installable?: boolean;
+        /** 当前环境是否支持一键安装 */
+        installable?: boolean;
+        /** 安装时是否需要管理员权限（装在 Program Files 时为 true） */
+        needsAdmin?: boolean;
     };
   }
 

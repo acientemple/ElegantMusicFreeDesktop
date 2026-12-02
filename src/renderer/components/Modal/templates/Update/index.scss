@@ -59,6 +59,13 @@
     }
   }
 
+  & .update-hint {
+    padding: 0.4rem 0.2rem 0;
+    font-size: 0.8rem;
+    line-height: 1.3rem;
+    opacity: 0.7;
+  }
+
   & .update-ack {
     display: flex;
     align-items: center;

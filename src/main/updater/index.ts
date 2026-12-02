@@ -23,11 +23,17 @@ import {
 import {
     IUpdateCandidate,
     IGithubRelease,
-    isNewerThan,
     normalizeVersion,
     releaseToCandidate,
     selectBestCandidate,
 } from "./parse";
+import {
+    fallbackStagingRoot,
+    InstallMode,
+    isAutoInstallable,
+    resolveInstallMode,
+    resolveStagingRoot,
+} from "./install-mode/pure";
 import { IWindowManager } from "@/types/main/window-manager";
 
 /** 更新前需要备份的 userData 内容 */
@@ -52,14 +58,29 @@ function isPortableMode() {
 }
 
 /**
- * 只有「已打包 + Windows + 便携版」才允许自动安装。
- * 安装版目录里铺 portable zip 会凭空造出 portable 目录，
- * 让应用静默切换 userData。
+ * 当前分发形态。
+ * 便携版与安装版都能就地覆盖更新：便携版目录是用户自己写的，
+ * 安装版默认在 Program Files，需要提权。
  */
-function canAutoInstall() {
-    return (
-        app.isPackaged && process.platform === "win32" && isPortableMode()
-    );
+function detectInstallMode(): InstallMode {
+    return resolveInstallMode({
+        packaged: app.isPackaged,
+        platform: process.platform,
+        portableDirExists: isPortableMode(),
+    });
+}
+
+/**
+ * 目录是否可写（不实际落盘，只查 ACL）。
+ * 安装版装在 C:\Program Files 时，普通令牌不可写 —— 这时更新必须提权。
+ */
+async function isWritable(dir: string) {
+    try {
+        await fs.access(dir, fs.constants.W_OK);
+        return true;
+    } catch {
+        return false;
+    }
 }
 
 class Updater {
@@ -167,9 +188,15 @@ class Updater {
         const best = selectBestCandidate(candidates, currentVersion);
 
         if (best) {
+            const mode = detectInstallMode();
+            // 安装版装在 Program Files 时要提权，界面上得先告诉用户
+            const needsAdmin =
+                mode === "installed" &&
+                !(await isWritable(path.dirname(app.getPath("exe"))));
             updateInfo.update = {
                 ...best,
-                installable: canAutoInstall() && !!best.assetName,
+                installable: isAutoInstallable(mode) && !!best.assetName,
+                needsAdmin,
             };
         }
         return updateInfo;
@@ -281,13 +308,48 @@ class Updater {
         logger.logInfo(`用户数据已备份到 ${backupDir}`);
     }
 
+    /**
+     * 清理上次更新遗留的暂存目录。
+     * helper 只删 extract 子目录，工作目录里还留着 install.ps1 自己。
+     */
+    private async cleanStaleWorkDirs() {
+        const roots = [
+            path.resolve(os.tmpdir()),
+            path.resolve(
+                process.env.ProgramData || "C:\\ProgramData",
+                "MusicFree",
+                "update",
+            ),
+        ];
+        for (const root of roots) {
+            let entries: string[] = [];
+            try {
+                entries = await fs.readdir(root);
+            } catch {
+                continue;
+            }
+            for (const name of entries) {
+                if (!name.startsWith("musicfree-update-")) {
+                    continue;
+                }
+                const dir = path.join(root, name);
+                try {
+                    await rimraf(dir);
+                } catch (e) {
+                    logger.logError(`清理暂存目录 ${dir} 失败`, e);
+                }
+            }
+        }
+    }
+
     private async install(payload: { version: string }) {
+        const mode = detectInstallMode();
+        if (!isAutoInstallable(mode)) {
+            throw new Error("当前环境不支持自动安装");
+        }
         const zipPath = this.downloadedFilePath;
         if (!zipPath || !(await isFile(zipPath))) {
             throw new Error("没有可安装的更新包");
-        }
-        if (!canAutoInstall()) {
-            throw new Error("当前环境不支持自动安装");
         }
 
         this.sendStatus("installing");
@@ -298,19 +360,43 @@ class Updater {
         const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 
         await this.backupUserData(userDataDir, stamp);
+        await this.cleanStaleWorkDirs();
 
-        // 解压到临时目录，不能放在目标目录里面，否则 robocopy 会递归拷贝自己
-        const stagingRoot = path.join(os.tmpdir(), `musicfree-update-${stamp}`);
+        // 安装版装在 Program Files 时，普通令牌写不进去，必须提权。
+        // 提权后如果换成了另一个管理员账号，它读不到当前用户的临时目录，
+        // 所以暂存目录改放 ProgramData（系统级公共目录，提权前后都能读）。
+        const elevate = !(await isWritable(targetDir));
+        const stagingBase = {
+            programData: process.env.ProgramData || "C:\\ProgramData",
+            tempDir: os.tmpdir(),
+            stamp,
+        };
+        let workDir = resolveStagingRoot(stagingBase, elevate);
+        if (elevate) {
+            try {
+                await fs.mkdir(workDir, { recursive: true });
+            } catch (e) {
+                logger.logError("ProgramData 暂存目录不可用，退回用户临时目录", e);
+                workDir = fallbackStagingRoot(stagingBase);
+            }
+        }
+
+        // 解压到暂存目录，不能放在目标目录里面，否则 robocopy 会递归拷贝自己
+        const stagingRoot = path.join(workDir, "extract");
+        await fs.mkdir(stagingRoot, { recursive: true });
         await extractZip(zipPath, stagingRoot);
         const appRoot = await locateAppRoot(stagingRoot);
 
-        // 压缩包自带的空 portable 目录会把安装版切成便携模式，必须删掉
+        // 压缩包自带的空 portable 目录会把安装版切成便携模式，必须删掉。
+        // 便携版不受影响：robocopy 用 /E 不删目标目录里多出来的东西，
+        // 它自己的 portable/ 目录会原样留着。
         await removePortableDir(appRoot);
 
         await fs.mkdir(updatesDir, { recursive: true });
-        const scriptPath = path.join(os.tmpdir(), `musicfree-install-${stamp}.ps1`);
+        const scriptPath = path.join(workDir, "install.ps1");
         const logPath = path.resolve(updatesDir, `install-${stamp}.log`);
         const resultPath = path.resolve(updatesDir, "last-install-result.txt");
+        await fs.mkdir(workDir, { recursive: true });
         await fs.writeFile(scriptPath, installScript, "utf-8");
 
         const child = spawn(
@@ -331,12 +417,17 @@ class Updater {
                 logPath,
                 "-Result",
                 resultPath,
+                "-Elevate",
+                elevate ? "1" : "0",
+                "-Cleanup",
+                workDir,
             ],
             { detached: true, stdio: "ignore" },
         );
         child.unref();
         logger.logInfo(
-            `更新安装器已启动: ${payload?.version ?? "?"} -> ${targetDir}`,
+            `更新安装器已启动: ${payload?.version ?? "?"} -> ${targetDir}` +
+                ` (形态=${mode}, 提权=${elevate})`,
         );
 
         // 退出以释放 exe / dll 的文件锁，helper 会等进程消失后再替换
