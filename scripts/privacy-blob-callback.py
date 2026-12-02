@@ -16,6 +16,9 @@
 BS = chr(92)
 
 # (原字节, 替换字节) —— 必须等长
+#   C:\Users\<uid> (14 字节) -> C:\Users\<uid>  (14 字节)
+#   C:\Users\<user> (15 字节) -> C:\Users\<user> (15 字节)
+# 占位符长度需与原用户名长度匹配：15598 是 5 字符、Lenovo 是 6 字符。
 BINARY_REPLACEMENTS = [
     (
         ("C:" + BS + "Users" + BS + "15598").encode(),
@@ -23,7 +26,7 @@ BINARY_REPLACEMENTS = [
     ),
     (
         ("C:" + BS + "Users" + BS + "Lenovo").encode(),
-        ("C:" + BS + "Users" + BS + "<uid>").encode(),
+        ("C:" + BS + "Users" + BS + "<user>").encode(),
     ),
 ]
 
