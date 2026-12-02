@@ -140,3 +140,16 @@ MusicFree-*.json
 
 # AGENTS.md 的临时备份
 AGENTS.md.bak.*
+
+# node-gyp / MSVC 的中间产物。这些文件里嵌着构建者的本机绝对路径
+# （形如 C:\Users\<某人>\...\build\Release\xxx.pdb），属于隐私泄露，
+# 而且对构建没有任何用处 —— 只入库编译好的 .node 与 .d.ts 即可。
+src/main/native_modules/**/*.obj
+src/main/native_modules/**/*.exp
+src/main/native_modules/**/*.iobj
+src/main/native_modules/**/*.ilk
+src/main/native_modules/**/*.pdb
+src/main/native_modules/**/obj/
+src/main/native_modules/**/build/
+src/main/native_modules/**/*.tlog/
+src/main/native_modules/**/*.recipe
