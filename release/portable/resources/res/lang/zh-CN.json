@@ -496,7 +496,19 @@
       "password": "密码",
       "local_cache": "本地缓存：{{cacheSize}}",
       "clear_cache": "清空缓存",
-      "enable_network_proxy": "启用网络代理"
+      "enable_network_proxy": "启用网络代理",
+      "smart_proxy": "智能分流（国内音源直连，海外走代理）",
+      "detected_proxy": "检测到代理",
+      "no_proxy": "未检测到代理",
+      "current_mode": "当前模式",
+      "direct_domains": "直连域名数",
+      "mode_direct": "直连（忽略系统代理）",
+      "mode_fixed_servers": "全局代理",
+      "mode_pac_script": "智能分流",
+      "source_health": "音源状态",
+      "source_ok": "正常",
+      "source_bad": "失效",
+      "source_unknown": "待检测"
     },
     "backup": {
       "resume_mode_append": "追加到已有歌单末尾",

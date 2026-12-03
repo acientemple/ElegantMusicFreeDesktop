@@ -496,7 +496,19 @@
       "password": "Password",
       "local_cache": "Local Cache: {{cacheSize}}",
       "clear_cache": "Clear Cache",
-      "enable_network_proxy": "Enable Network Proxy"
+      "enable_network_proxy": "Enable Network Proxy",
+      "smart_proxy": "Smart Routing (direct for domestic sources, proxy for overseas)",
+      "detected_proxy": "Detected proxy",
+      "no_proxy": "No proxy detected",
+      "current_mode": "Current mode",
+      "direct_domains": "Direct domains",
+      "mode_direct": "Direct (ignore system proxy)",
+      "mode_fixed_servers": "Global proxy",
+      "mode_pac_script": "Smart routing",
+      "source_health": "Source health",
+      "source_ok": "OK",
+      "source_bad": "Down",
+      "source_unknown": "Unknown"
     },
     "backup": {
       "resume_mode_append": "Append to existing playlist",
