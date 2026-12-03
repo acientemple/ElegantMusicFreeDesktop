@@ -68,6 +68,7 @@ export type SvgAssetIconNames =
     | "trophy"
     | "t-shirt-line"
     | "user"
+    | "visualizer"
     | "lq"
     | "sd"
     | "hq"

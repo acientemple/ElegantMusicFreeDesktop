@@ -349,7 +349,7 @@ function VisualizationBtn() {
                 appWindowUtil.setVisualizationWindow(!enabled);
             }}
         >
-            <SvgAsset iconName="dashboard-speed"></SvgAsset>
+            <SvgAsset iconName="visualizer"></SvgAsset>
         </div>
     );
 }

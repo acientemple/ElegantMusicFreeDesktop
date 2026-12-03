@@ -312,7 +312,19 @@ function handleProxy(enabled: boolean, host?: string | null, port?: string | nul
     const chromiumConfig = agent
         ? resolveChromiumProxy(input)
         : { mode: "direct" as const };
-    session.defaultSession.setProxy(chromiumConfig).catch((e) => {
-        logger.logError("[proxy] Chromium 代理设置失败", e as Error);
-    });
+    session.defaultSession.setProxy(chromiumConfig).then(
+        () => {
+            // 启动时 grep 这条即可确认 Chromium 是否已接管：
+            // "mode:direct" = 忽略系统代理（智能模式 VPN 下音源直连）；
+            // "mode:fixed_servers" = 按应用内填写的代理走。
+            logger.logInfo("[proxy] Chromium 代理已生效", {
+                mode: chromiumConfig.mode,
+                proxyRules: chromiumConfig.proxyRules ?? null,
+                nodeProxy: agent ? "custom" : "bypass-env",
+            });
+        },
+        (e) => {
+            logger.logError("[proxy] Chromium 代理设置失败", e as Error);
+        },
+    );
 }
