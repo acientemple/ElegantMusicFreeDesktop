@@ -496,7 +496,19 @@
       "password": "密碼",
       "local_cache": "本地緩存：{{cacheSize}}",
       "clear_cache": "清除緩存",
-      "enable_network_proxy": "啟用網絡代理"
+      "enable_network_proxy": "啟用網絡代理",
+      "smart_proxy": "智慧分流（國內音源直連，海外走代理）",
+      "detected_proxy": "偵測到代理",
+      "no_proxy": "未偵測到代理",
+      "current_mode": "目前模式",
+      "direct_domains": "直連網域數",
+      "mode_direct": "直連（忽略系統代理）",
+      "mode_fixed_servers": "全域代理",
+      "mode_pac_script": "智慧分流",
+      "source_health": "音源狀態",
+      "source_ok": "正常",
+      "source_bad": "失效",
+      "source_unknown": "待偵測"
     },
     "backup": {
       "resume_mode_append": "附加到現有清單後",

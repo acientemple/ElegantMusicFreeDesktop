@@ -1,0 +1,166 @@
+# 智能代理分流与音源健康检测设计文档
+
+日期：2026-12-03
+状态：已实施
+
+## 1. 意图与背景
+
+用户报告：无论开启或关闭 VPN，kuwo 与 QQ 音乐来源的歌曲经常无法播放或长时间加载；
+同时无法确定播放器是否经过代理。期望引入智能代理：国内来源绕过代理、海外受限来源
+自动使用本机的代理软件（当前为 Veee），并提供更优质、更稳定的音源。
+
+## 2. 实测诊断（2026-12-03 09:32–09:35，本机）
+
+### 2.1 代理软件识别
+
+| 检测项 | 结果 |
+|---|---|
+| WinINET 代理（Chromium 使用） | `ProxyEnable=1`，`ProxyServer=localhost:15236` |
+| 15236 监听进程 | `Veee.exe`，`C:\Program Files (x86)\Veee\resources\libs\win\Veee.exe` |
+| 协议 | 标准 HTTP 代理，`CONNECT` 返回 `HTTP/1.1 200 Connection established` |
+| 经代理出口 IP | `199.91.67.146`（海外） |
+| TUN/TAP 网卡 | 无；默认路由仍走物理 WLAN `192.168.1.1` |
+| SOCKS5 探测 | 不可用（仅 HTTP 代理） |
+
+结论：Veee 是「智能模式」的系统 HTTP 代理，但**对音乐域名未做分流**，所有流量
+（含国内音乐 API）都被送到海外出口。
+
+### 2.2 国内音乐 API 双路径对比
+
+| 域名 | 直连 | 经 Veee | 响应内容差异 |
+|---|---|---|---|
+| `c.y.qq.com`（QQ 搜索） | HTTP 200 / 0.40 s，有结果 | HTTP 200 / 0.46 s | 无差异 |
+| `api.vkeys.cn`（QQ 取链） | `code 110000`「接口返回为空」 | 同样 `110000` | 无差异，**上游失效** |
+| `api.injahow.cn`（Meting） | HTTP 200 / 1.35 s | HTTP 200 / 0.54 s | 无实质差异 |
+| `api.kuwo.cn`（酷我搜索） | 服务端错误页 | 相同 | **上游故障** |
+| `www.kuwo.cn/openapi/.../playUrl` | `code -1001 该歌曲已下线` | 相同 | 该 mid 失效，**非代理问题** |
+
+### 2.3 根因判定
+
+1. **代理因素确实存在**：开启 Veee 后国内音乐 API 出口变海外，长期看有被风控的风险；
+   但本次实测中响应内容与直连一致，说明并非当前「播放失败」的直接原因。
+2. **主因是取链上游失效**：vkeys 取链返回 `code 110000`（接口返回空），酷我 `openapi`
+   对部分曲目返回 `code -1001 已下线`。这两类失败在直连与代理下**完全一致**，
+   智能代理无法修复失效的上游服务。
+3. **可观测性缺失**：用户无法判断播放器当前走直连还是代理，也是本次要解决的问题。
+
+## 3. 目标
+
+1. 自动发现本机代理软件（注册表 WinINET → 常见端口 → 进程探测），无需手填端口。
+2. 域名白名单分流：国内音乐域名直连；其余域名走代理（仅当代理可用时）。
+3. 两条网络栈都要生效：主进程 axios（插件 API）与渲染进程 Chromium（`new Audio()` 音源）。
+4. 提供音源健康检测与自动降级：上游取链失效时切换到可用源。
+5. 路由状态可观测（设置页显示当前代理、直连域名数、探测结果）。
+
+## 4. 非目标
+
+- 不改变插件沙箱模型，不引入任意网络代理转发服务。
+- 不承诺修复已下线的具体曲目（`code -1001`）或第三方 API 的服务端故障。
+- 不做全局 TUN/VPN 接管；仅处理应用内可控制的代理设置。
+
+## 5. 设计
+
+### 5.1 模块结构
+
+```
+src/main/proxy-config/
+  pure.ts          零依赖：代理发现输入解析、域名白名单判定、
+                   Chromium 代理模式计算、PAC 脚本生成
+  pure.test.ts     单测
+  discover.ts      系统代理发现：WinINET 注册表 / 环境变量 / 常见端口
+  index.ts         编排：把配置应用到 axios 与 session.defaultSession
+src/main/source-health/
+  pure.ts          零依赖：源健康状态机、降级选择
+  pure.test.ts
+  index.ts         定时探测各取链 API，缓存状态，供插件与 UI 读取
+```
+
+### 5.2 域名白名单（国内直连）
+
+按后缀匹配，命中即 `DIRECT`：
+
+```
+qq.com, gtimg.cn, qmusic.qq.com, qqmusic.qq.com        # QQ 音乐 API 与 CDN
+kugou.com, kugoucdn.com                               # 酷狗
+kuwo.cn                                               # 酷我
+126.net, music.126.net, netease.com                    # 网易云
+vkeys.cn, injahow.cn                                  # 国内第三方取链
+bilibili.com, bilivideo.com, bilibiliapi.com           # B 站
+lrclib.net 之外均视为需代理候选（见下）
+```
+
+海外受限来源（走代理）：`lrclib.net`、`musicbrainz.org`、GitHub Release、以及
+用户代理规则中标记为需代理的域名。注意白名单之外的域名**并非强制走代理**：
+仅当检测到可用代理时才设置 `PROXY`；无代理时全部直接 `DIRECT`。
+
+### 5.3 代理发现（discover.ts）
+
+按优先级：
+
+1. Windows 注册表 `HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings`
+   的 `ProxyEnable` / `ProxyServer`，解析 `host:port`（当前为 `localhost:15236`）。
+   用 PowerShell cmdlet 读取（避免 `reg.exe` 被安全策略拦截）。
+2. 环境变量 `HTTP_PROXY` / `HTTPS_PROXY`（排除 WorkBuddy 沙箱注入的 `127.0.0.1:53415`）。
+3. 常见端口扫描：`10809`、`7890`、`1080`、`15236`，用 HTTP CONNECT 验证。
+
+发现结果缓存 60 秒；每次配置变更或应用启动重新发现。
+
+### 5.4 Chromium 分流
+
+`session.setProxy({ mode: 'pac_script', pacScript })`，PAC 脚本按 5.2 白名单生成：
+命中 → `DIRECT`；未命中且代理可用 → `PROXY host:port`；否则 → `DIRECT`。
+本机地址固定 `<local>;localhost;127.*;10.*;192.168.*` 直连。
+
+选择 PAC 而非 `fixed_servers` 的原因：需要按请求域名动态分流，`fixed_servers`
+只能整体指定代理。
+
+### 5.5 axios 分流
+
+在 `handleProxy` 中构造请求拦截器：
+
+- 命中国内白名单 → `config.proxy = false`，`config.httpAgent/httpsAgent = undefined`
+- 未命中且代理可用 → `config.proxy = { host, port }`
+- 代理不可用 → `config.proxy = false`
+
+拦截器注册一次，避免在每次配置更新时重复注册（用模块级标志）。
+
+### 5.6 音源健康检测（source-health）
+
+探测目标与判定：
+
+| 源 | 探测 URL | 健康标准 |
+|---|---|---|
+| vkeys | `/music/tencent/song/link?mid=<已知有效 mid>&quality=4` | `code===0` 且有 url |
+| 酷我 openapi | `/openapi/v1/www/music/playUrl?mid=<有效 mid>&type=music` | `code===0` 且有 url |
+| Meting | `/?type=song&id=<有效 id>` | 返回数组且含 url |
+
+每 5 分钟探测一次，启动时立即探测；结果存内存，不入库。
+插件通过 `env.getSourceHealth()` 读取状态（在 `plugin.ts` 的 `env` 对象上注入），
+优先选择健康源，全不健康时维持原顺序并标注降级。
+
+### 5.7 UI 状态
+
+设置页「网络」路由增加只读状态区：
+
+- 代理软件：`Veee (127.0.0.1:15236)` 或 `未检测到`
+- 路由模式：`智能分流` / `直连` / `全局代理`
+- 国内直连域名数、上次探测时间
+- 音源健康：各源状态点（正常 / 异常 / 未检测）
+
+新增 i18n key（三语同步）：`settings.network.smart_proxy`、
+`settings.network.proxy_detected`、`settings.network.source_health` 等。
+
+## 6. 验证计划
+
+1. `npm test`（纯模块单测）、`tsc --noEmit`、`npm run lint`、`npm run verify:conventions`。
+2. 实测：开/关 Veee 各播放一首 QQ 与酷我歌曲，确认日志路由符合白名单预期。
+3. 实测：断开 vkeys 上游时，日志显示健康检测异常并切换。
+4. 插件两仓库（ElegantMusic `plugins/` 与 MusicFreeDesktop `deploy/plugins/`）字节一致。
+
+## 7. 风险与限制
+
+- PAC 脚本在 Electron 中每次 `setProxy` 会重建会话代理，短时间内正在进行的请求
+  可能中断；只在配置变更时调用，避免频繁刷新。
+- 注册表读取依赖 PowerShell；在精简系统或权限受限时降级到端口扫描。
+- 音源健康探测使用真实曲目 ID；ID 本身失效会造成误判，需用多个 ID 取多数。
+- 代理软件端口每次启动可能变化；缓存 60 秒后自动重新发现。

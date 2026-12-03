@@ -12,6 +12,7 @@ import * as webdav from "webdav";
 import AppConfig from "@shared/app-config/main";
 import pluginStorage from "@shared/plugin-manager/main/polyfill/storage";
 import logger from "@shared/logger/main";
+import { getSourceHealth } from "@main/source-health/index.ts";
 
 axios.defaults.timeout = 15000;
 
@@ -110,6 +111,14 @@ export class Plugin {
                      * 桌面版没有这个环境变量，这里是空串，插件会自动跳过。
                      */
                     webServerPort: process.env.MUSICFREE_WEB_SERVER_PORT || "",
+                    /**
+                     * 音源健康状态（2026-12-03 新增）。
+                     *
+                     * 取链上游（vkeys / 酷我 openapi）经常单方面失效，插件可据此
+                     * 优先选择健康源、跳过已确认失效的源。
+                     * 桌面端有探测数据；网页版服务端没有，返回空数组并让插件走原顺序。
+                     */
+                    getSourceHealth,
                 };
                 const _process = {
                     platform: process.platform,

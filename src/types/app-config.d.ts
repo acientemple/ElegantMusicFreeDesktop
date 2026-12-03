@@ -103,6 +103,8 @@ interface _IAppConfig {
 
     /** 是否启用代理 */
     "network.proxy.enabled": boolean;
+    /** 是否启用智能分流（国内音乐直连、海外走代理；默认开启） */
+    "network.proxy.smartEnabled"?: boolean;
     "network.proxy.host": string;
     "network.proxy.port": string;
     "network.proxy.username": string;

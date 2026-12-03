@@ -20,4 +20,44 @@
     align-items: center;
     gap: 24px;
   }
+
+  & .proxy-status-panel {
+    margin: 12px 0 18px;
+    padding: 10px 14px;
+    border-radius: 6px;
+    background: var(--secondaryColor);
+    opacity: 0.9;
+    font-size: 12px;
+    line-height: 1.8;
+
+    & div {
+      word-break: break-all;
+    }
+
+    & .source-health-line {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+
+      & span {
+        padding: 1px 6px;
+        border-radius: 4px;
+      }
+
+      & .source-ok {
+        color: #16803c;
+        background: rgba(22, 128, 60, 0.1);
+      }
+
+      & .source-bad {
+        color: #c62828;
+        background: rgba(198, 40, 40, 0.1);
+      }
+
+      & .source-unknown {
+        color: #888;
+        background: rgba(136, 136, 136, 0.1);
+      }
+    }
+  }
 }

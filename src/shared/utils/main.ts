@@ -38,6 +38,17 @@ class Utils {
             }
             return NaN;
         });
+
+        ipcMain.handle("@shared/utils/get-proxy-status", async () => {
+            const { getProxyStatus } = await import("@main/proxy-config/index.ts");
+            const { getDiscoverySnapshot } = await import("@main/proxy-config/discover.ts");
+            const { getSourceHealth } = await import("@main/source-health/index.ts");
+            return {
+                ...getProxyStatus(),
+                discovery: getDiscoverySnapshot(),
+                sources: getSourceHealth(),
+            };
+        });
     }
 
     private setupWindowUtil() {

@@ -8,10 +8,28 @@ import useAppConfig from "@/hooks/useAppConfig";
 import { appUtil } from "@shared/utils/renderer";
 
 
+interface IProxyStatus {
+    enabled: boolean;
+    proxyUrl: string | null;
+    source: "manual" | "discovered" | "none";
+    mode: "direct" | "fixed_servers" | "pac_script";
+    directDomainCount: number;
+    discovery: { address: string | null; source: string; at: number } | null;
+    sources: Array<{
+        id: "vkeys" | "kuwo-openapi" | "meting";
+        healthy: boolean;
+        unhealthy: boolean;
+        lastCheckAt: number;
+        lastError?: string;
+    }>;
+}
+
 export default function Network() {
     const proxyEnabled = !!useAppConfig("network.proxy.enabled");
+    const smartEnabled = useAppConfig("network.proxy.smartEnabled") !== false;
 
     const [cacheSize, setCacheSize] = useState(NaN);
+    const [proxyStatus, setProxyStatus] = useState<IProxyStatus | null>(null);
 
     const { t } = useTranslation();
 
@@ -21,8 +39,68 @@ export default function Network() {
         });
     }, []);
 
+    useEffect(() => {
+        let alive = true;
+        const refresh = () => {
+            appUtil.getProxyStatus().then((res) => {
+                if (alive) setProxyStatus(res as IProxyStatus);
+            }).catch(() => undefined);
+        };
+        refresh();
+        const timer = window.setInterval(refresh, 10_000);
+        return () => {
+            alive = false;
+            window.clearInterval(timer);
+        };
+    }, [proxyEnabled, smartEnabled]);
+
+    const discovered = proxyStatus?.discovery?.address;
+
     return (
         <div className="setting-view--network-container">
+            <CheckBoxSettingItem
+                label={t("settings.network.smart_proxy")}
+                keyPath="network.proxy.smartEnabled"
+            ></CheckBoxSettingItem>
+            <div className="proxy-status-panel">
+                <div>
+                    {t("settings.network.detected_proxy")}：
+                    {discovered || t("settings.network.no_proxy")}
+                </div>
+                <div>
+                    {t("settings.network.current_mode")}：
+                    {proxyStatus ? t(`settings.network.mode_${proxyStatus.mode}`) : "-"}
+                </div>
+                {smartEnabled ? (
+                    <div>
+                        {t("settings.network.direct_domains")}：{proxyStatus?.directDomainCount ?? 0}
+                    </div>
+                ) : null}
+                <div className="source-health-line">
+                    {t("settings.network.source_health")}：
+                    {(proxyStatus?.sources || []).map((s) => (
+                        <span
+                            key={s.id}
+                            className={
+                                s.healthy
+                                    ? "source-ok"
+                                    : s.unhealthy
+                                        ? "source-bad"
+                                        : "source-unknown"
+                            }
+                            title={s.lastError || ""}
+                        >
+                            {s.id}{" "}
+                            {s.healthy
+                                ? t("settings.network.source_ok")
+                                : s.unhealthy
+                                    ? t("settings.network.source_bad")
+                                    : t("settings.network.source_unknown")}
+                        </span>
+                    ))}
+                </div>
+            </div>
+
             <CheckBoxSettingItem
                 label={t("settings.network.enable_network_proxy")}
                 keyPath="network.proxy.enabled"

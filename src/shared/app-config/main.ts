@@ -132,6 +132,7 @@ class AppConfig {
                 "plugin.notCheckPluginVersion": oldConfig.plugin?.notCheckPluginVersion,
 
                 "network.proxy.enabled": oldConfig.network?.proxy?.enabled,
+                "network.proxy.smartEnabled": oldConfig.network?.proxy?.smartEnabled,
                 "network.proxy.host": oldConfig.network?.proxy?.host,
                 "network.proxy.port": oldConfig.network?.proxy?.port,
                 "network.proxy.username": oldConfig.network?.proxy?.username,

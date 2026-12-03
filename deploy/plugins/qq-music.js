@@ -514,14 +514,43 @@ async function enrichTracks(tracks) {
         .filter(Boolean);
 }
 
-/** 按音质取直链，逐档降级 */
+/** 取音源健康状态（宿主注入；网页版或旧版宿主没有则不影响原行为） */
+function getHealth() {
+    try {
+        return typeof env !== 'undefined' && typeof env.getSourceHealth === 'function'
+            ? env.getSourceHealth() || []
+            : [];
+    } catch (e) {
+        return [];
+    }
+}
+
+/** vkeys 上游是否已被宿主判定为失效（连续失败达阈值） */
+function isVkeysDown() {
+    return getHealth().some((s) => s.id === 'vkeys' && s.unhealthy === true);
+}
+
+/**
+ * 按音质取直链，逐档降级。
+ *
+ * 2026-12-03：vkeys 上游偶发整体失效（code 110000 接口返回空）。
+ * - 宿主确认 vkeys 失效时，只探测首个档位便跳过，避免 N 档各自超时造成「加载很久」；
+ * - vkeys 正常时保持原有逐档降级逻辑不变。
+ */
 async function fetchMediaUrl(mid, quality) {
     const chain = VKEYS_QUALITY_CHAIN[quality] || VKEYS_QUALITY_CHAIN.standard;
-    for (const level of chain) {
+    const vkeysDown = isVkeysDown();
+    const levels = vkeysDown ? chain.slice(0, 1) : chain;
+
+    for (const level of levels) {
         const res = await getJson(VKEYS_LINK_API, { mid, quality: level }).catch(() => null);
         const url = res && res.code === 0 ? res.data?.url : null;
         if (url) {
             return { url: toHttps(url), level };
+        }
+        // 上游明确返回「接口返回为空」时，后续档位大概率同样失败，提前止损
+        if (res && (res.code === 110000 || res.code === -1)) {
+            break;
         }
     }
     return null;

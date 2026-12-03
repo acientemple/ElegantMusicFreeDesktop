@@ -70,12 +70,17 @@ async function clearCache() {
     ipcRenderer.send("@shared/utils/clear-cache");
 }
 
+async function getProxyStatus() {
+    return await ipcRenderer.invoke("@shared/utils/get-proxy-status");
+}
+
 const app = {
     exitApp,
     getPath,
     checkUpdate,
     getCacheSize,
     clearCache,
+    getProxyStatus,
 };
 
 

@@ -16,6 +16,21 @@ interface IMod {
         checkUpdate: () => Promise<ICommon.IUpdateInfo>;
         clearCache: () => void;
         getCacheSize: () => Promise<number>;
+        getProxyStatus: () => Promise<{
+            enabled: boolean;
+            proxyUrl: string | null;
+            source: "manual" | "discovered" | "none";
+            mode: "direct" | "fixed_servers" | "pac_script";
+            directDomainCount: number;
+            discovery: { address: string | null; source: string; at: number } | null;
+            sources: Array<{
+                id: "vkeys" | "kuwo-openapi" | "meting";
+                healthy: boolean;
+                unhealthy: boolean;
+                lastCheckAt: number;
+                lastError?: string;
+            }>;
+        }>;
     }
     appWindow: {
         minMainWindow: (skipTaskBar?: boolean) => void;
