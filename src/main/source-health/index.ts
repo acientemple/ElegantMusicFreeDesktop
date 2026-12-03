@@ -25,8 +25,10 @@ const PROBE_TIMEOUT_MS = 8000;
 
 /** 探测目标定义 */
 const PROBES: Record<SourceId, string[]> = {
+    // 探测 ID 必须选实测确实可播的曲目，否则会把健康的上游误判为失效。
+    // 2026-12-03 实测：003MknNc2PYMcn 已无可用音源（各档均 110000）；
+    // 004Z8Ihr0JIu5s（七里香）q4/q6/q8 均返回有效直链，用它作探针。
     vkeys: [
-        "https://api.vkeys.cn/music/tencent/song/link?mid=003MknNc2PYMcn&quality=4",
         "https://api.vkeys.cn/music/tencent/song/link?mid=004Z8Ihr0JIu5s&quality=4",
     ],
     "kuwo-openapi": [
@@ -34,7 +36,7 @@ const PROBES: Record<SourceId, string[]> = {
         "https://www.kuwo.cn/openapi/v1/www/music/playUrl?mid=1318744&type=music&httpsStatus=1",
     ],
     meting: [
-        "https://api.injahow.cn/meting/?type=song&id=003MknNc2PYMcn&server=tencent",
+        "https://api.injahow.cn/meting/?type=song&id=004Z8Ihr0JIu5s&server=tencent",
     ],
 };
 

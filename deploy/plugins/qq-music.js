@@ -514,43 +514,23 @@ async function enrichTracks(tracks) {
         .filter(Boolean);
 }
 
-/** 取音源健康状态（宿主注入；网页版或旧版宿主没有则不影响原行为） */
-function getHealth() {
-    try {
-        return typeof env !== 'undefined' && typeof env.getSourceHealth === 'function'
-            ? env.getSourceHealth() || []
-            : [];
-    } catch (e) {
-        return [];
-    }
-}
-
-/** vkeys 上游是否已被宿主判定为失效（连续失败达阈值） */
-function isVkeysDown() {
-    return getHealth().some((s) => s.id === 'vkeys' && s.unhealthy === true);
-}
-
 /**
  * 按音质取直链，逐档降级。
  *
- * 2026-12-03：vkeys 上游偶发整体失效（code 110000 接口返回空）。
- * - 宿主确认 vkeys 失效时，只探测首个档位便跳过，避免 N 档各自超时造成「加载很久」；
- * - vkeys 正常时保持原有逐档降级逻辑不变。
+ * 2026-12-03 实测修正：vkeys 的失败是**按 mid × 档位**的，不是整体失效。
+ * 同一首七里香(004Z8Ihr0JIu5s)：q2/q3 返回 110001，q4/q6/q8 均返回有效直链。
+ * 因此：
+ * - 任何单档失败都不能提前 break，必须继续试下一档，否则会漏掉可用高音质；
+ * - 宿主健康状态只作日志参考，不用来跳过档位（曾据误判跳过，属缺陷，已撤回）。
  */
 async function fetchMediaUrl(mid, quality) {
     const chain = VKEYS_QUALITY_CHAIN[quality] || VKEYS_QUALITY_CHAIN.standard;
-    const vkeysDown = isVkeysDown();
-    const levels = vkeysDown ? chain.slice(0, 1) : chain;
 
-    for (const level of levels) {
+    for (const level of chain) {
         const res = await getJson(VKEYS_LINK_API, { mid, quality: level }).catch(() => null);
         const url = res && res.code === 0 ? res.data?.url : null;
         if (url) {
             return { url: toHttps(url), level };
-        }
-        // 上游明确返回「接口返回为空」时，后续档位大概率同样失败，提前止损
-        if (res && (res.code === 110000 || res.code === -1)) {
-            break;
         }
     }
     return null;
