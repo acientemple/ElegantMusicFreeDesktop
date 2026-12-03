@@ -164,3 +164,41 @@ lrclib.net 之外均视为需代理候选（见下）
 - 注册表读取依赖 PowerShell；在精简系统或权限受限时降级到端口扫描。
 - 音源健康探测使用真实曲目 ID；ID 本身失效会造成误判，需用多个 ID 取多数。
 - 代理软件端口每次启动可能变化；缓存 60 秒后自动重新发现。
+
+## 8. 复核与修正（2026-12-03 10:20，推翻第 2.2/2.3 节的部分判断）
+
+第 2.2 节据 `mid=003MknNc2PYMcn` 得出「vkeys 上游失效」的结论**不成立**，
+该 mid 本身已无可用音源（各档位均返回 `code 110000/110001`），不能代表上游健康度。
+
+**复核证据**（2026-12-03 10:18–10:20，直连，mid=`004Z8Ihr0JIu5s` 七里香）：
+
+| 接口 / 档位 | 结果 |
+|---|---|
+| vkeys `quality=2` | `code 110001`，无 url |
+| vkeys `quality=3` | `code 110001`，无 url |
+| vkeys `quality=4` | `code 0`，`http://ws.stream.qqmusic.qq.com/C6000012Ez0a1tFcOI.m4a?...` |
+| vkeys `quality=6` | `code 0`，`M5000012Ez0a1tFcOI.mp3?...` |
+| vkeys `quality=8` | `code 0`，`M8000012Ez0a1tFcOI.mp3?...` |
+| vkeys q4 直链下载（直连） | HTTP 200，7,214,942 字节，3.10 s ✅ |
+| vkeys q4 直链下载（经 Veee 15236） | HTTP 000，20 s 超时 ❌ |
+| 夕颜 API `dgqq.php` | PHP Fatal error（服务端故障） |
+| 夕颜 API `dg.php` | 需卡密 `key`，401 |
+| Meting `type=song` | 返回歌曲元数据，url 为二级接口 |
+| Meting `type=url`（二级） | HTTP 200 但响应体为空 ❌ |
+| `api.meting.sapi.cool` | 不可达 |
+| QQ 官方 `musicu.fcg` `vkey.GetVkeyServer` | `retcode=0`，但 `midurlinfo[0].purl` 为空（未授权），仅 `testfile*` 有值 |
+
+**修正后的根因判定**：
+
+1. **vkeys 未整体失效**，失败是按 `mid × 档位` 维度的。此前插件中
+   「健康失效时只探首档」「遇 `110000/-1` 提前 break」的逻辑会造成误判并漏掉可用
+   高音质档（q8/q7），已于 commit `ae724716` / `e4d9026` 撤回。
+2. **真正影响播放的是音源 CDN 的代理路径**：`ws.stream.qqmusic.qq.com` 直连可下载
+   7.2 MB（3.1 s），经 Veee 代理 20 s 超时。这使智能分流的价值从「锦上添花」
+   变为**必要条件**——国内音源 CDN 必须直连。
+3. **未找到可用的备用取链源**。当前 vkeys 是唯一实际可用的 QQ 取链通道；
+   Meting 二级接口返回空，夕颜 API 需卡密/故障，官方接口对未授权曲目返回空 `purl`。
+   因此「健康检测 + 自动切换」在当前只有监测价值，无真实可切换目标。
+
+**结论边界**：本节结论基于 2026-12-03 10:18–10:20 本机实测样本（3 首曲目、
+7 个接口），不等同于对所有曲目与所有时段的普遍结论；上游服务状态需持续复测。
