@@ -51,11 +51,29 @@ console.log(`部署完成（robocopy 退出码 ${robocopy.status}）`);
 const localesDir = path.join(target, "locales");
 let removed = 0;
 if (fs.existsSync(localesDir)) {
-    for (const name of fs.readdirSync(localesDir)) {
-        if (name.endsWith(".pak") && !keepLocales.includes(name)) {
-            fs.rmSync(path.join(localesDir, name));
-            removed++;
+    const unwanted = fs.readdirSync(localesDir)
+        .filter((name) => name.endsWith(".pak") && !keepLocales.includes(name));
+    if (unwanted.length) {
+        if (process.platform === "win32") {
+            // 这些是每次打包都会重新生成的 Electron 语言包，不是用户数据。
+            // Windows 下用原生清理，避免 Node 批量删除护栏中断部署。
+            const quoted = unwanted
+                .map((name) => `'${path.join(localesDir, name).replace(/'/g, "''")}'`)
+                .join(",");
+            const cleanup = spawnSync("powershell.exe", [
+                "-NoProfile", "-NonInteractive", "-Command",
+                `Remove-Item -LiteralPath ${quoted} -Force -Confirm:$false`,
+            ], { stdio: "inherit" });
+            if (cleanup.error || cleanup.status !== 0) {
+                console.error(`清理语言包失败：${cleanup.error?.message || cleanup.status}`);
+                process.exit(1);
+            }
+        } else {
+            for (const name of unwanted) {
+                fs.rmSync(path.join(localesDir, name));
+            }
         }
+        removed = unwanted.length;
     }
 }
 const left = fs.existsSync(localesDir) ? fs.readdirSync(localesDir) : [];

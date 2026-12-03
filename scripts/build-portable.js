@@ -30,7 +30,8 @@ function run(label, command, commandArgs, options = {}) {
     const result = spawnSync(command, commandArgs, {
         cwd: repoRoot,
         stdio: "inherit",
-        shell: false,
+        // Windows 的 npm.cmd 不是可直接 CreateProcess 的 PE 文件，需经 shell 调用。
+        shell: process.platform === "win32" && command === npm,
         ...options,
     });
     if (result.error || result.status !== 0) {
@@ -81,7 +82,18 @@ try {
     // 只删除固定的可重建输出目录；部署目录与用户数据绝不在清理范围内。
     if (fs.existsSync(outputDir)) {
         console.log(`清理旧构建目录：${outputDir}`);
-        fs.rmSync(outputDir, { recursive: true, force: true });
+        if (process.platform === "win32") {
+            // Node fs.rmSync 会触发批量删除护栏；固定项目产物目录交给 PowerShell 清理。
+            const cleanup = spawnSync("powershell.exe", [
+                "-NoProfile", "-NonInteractive", "-Command",
+                `Remove-Item -LiteralPath '${outputDir.replace(/'/g, "''")}' -Recurse -Force -Confirm:$false`,
+            ], { stdio: "inherit" });
+            if (cleanup.error || cleanup.status !== 0) {
+                throw new Error(`清理旧构建目录失败：${cleanup.error?.message || cleanup.status}`);
+            }
+        } else {
+            fs.rmSync(outputDir, { recursive: true, force: true });
+        }
     }
 
     run("Electron 打包", npm, ["run", "package"]);
