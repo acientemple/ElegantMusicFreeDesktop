@@ -2009,9 +2009,9 @@ async function findStrictMatch(item) {
 /**
  * 按平台顺序逐一搜索并执行 100% 严格匹配（同名同歌手同版本 + 时长吻合）
  */
-async function searchStrictMatchAcrossPlatforms(item) {
+async function searchStrictMatchesAcrossPlatforms(item) {
   var title = String(item.title || '').trim();
-  if (!title) return null;
+  if (!title) return [];
   var rawArtist = String(item.artist || '')
     .replace(/未知歌手/g, '')
     .trim();
@@ -2019,22 +2019,29 @@ async function searchStrictMatchAcrossPlatforms(item) {
   var keyword = primaryArtist ? title + ' ' + primaryArtist : title;
 
   var order = await buildRescuePlatformOrder(item);
+  var matches = [];
   for (var i = 0; i < order.length; i++) {
     var plat = order[i];
     var res = await hostCallPluginMethod({
       platform: plat,
       method: 'search',
       args: [keyword, 1, 'music'],
+      // 多取一些候选：搜索首位可能是 VIP/无版权版本，不能因此放弃其它同曲条目。
     });
     var candidates = Array.isArray(res) ? res : res && Array.isArray(res.data) ? res.data : [];
     for (var j = 0; j < candidates.length; j++) {
       var cand = candidates[j];
       if (isCandidateStrictlyMatched(cand, title, rawArtist, item.duration)) {
-        return { platform: plat, item: cand, at: Date.now() };
+        matches.push({ platform: plat, item: cand, at: Date.now() });
       }
     }
   }
-  return null;
+  return matches;
+}
+
+async function searchStrictMatchAcrossPlatforms(item) {
+  var matches = await searchStrictMatchesAcrossPlatforms(item);
+  return matches[0] || null;
 }
 
 /**
@@ -2069,24 +2076,26 @@ async function rescueMediaSource(item, quality) {
   var noSourceAt = _noSourceCache.get(key + '|' + q);
   if (noSourceAt && Date.now() - noSourceAt < NO_SOURCE_TTL_MS) return null;
 
-  var match = await findStrictMatch(item);
-  if (!match) {
-    return null;
+  // 不要只试搜索首位：同曲不同版本的可播性差异很大。
+  var matches = (await searchStrictMatchesAcrossPlatforms(item)).slice(0, 12);
+  var qualities = q === 'standard' ? ['standard', 'low', 'high', 'super'] : [q, 'standard', 'low'];
+  for (var m = 0; m < matches.length; m++) {
+    var match = matches[m];
+    for (var qi = 0; qi < qualities.length; qi++) {
+      var source = await hostCallPluginMethod({
+        platform: match.platform,
+        method: 'getMediaSource',
+        args: [match.item, qualities[qi]],
+      }).catch(function () { return null; });
+      if (source && isUsableRescuedUrl(source.url)) {
+        var platLabel = PLATFORM_DISPLAY_NAMES[match.platform] || match.platform;
+        notifyRescueOnce(key, '音源：' + platLabel, 'info');
+        return source;
+      }
+    }
   }
-
-  var source = await hostCallPluginMethod({
-    platform: match.platform,
-    method: 'getMediaSource',
-    args: [match.item, q],
-  });
-  if (!source || !isUsableRescuedUrl(source.url)) {
-    _noSourceCache.set(key + '|' + q, Date.now());
-    return null;
-  }
-
-  var platLabel = PLATFORM_DISPLAY_NAMES[match.platform] || match.platform;
-  notifyRescueOnce(key, '音源：' + platLabel, 'info');
-  return source;
+  _noSourceCache.set(key + '|' + q, Date.now());
+  return null;
 }
 
 /**

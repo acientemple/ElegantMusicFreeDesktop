@@ -1636,9 +1636,9 @@ async function searchMulti(query, limit, offset = 0, merge = false) {
     //    合并模式下只有网易云给的结果太少时才补跑 ——
     //    桌面端网易云本来就准，补跑只会白白拖慢；
     //    网页版服务端网易云被风控，一个都搜不到，就靠这两个来源顶上。
-    const needMoreSources = merge
-        ? songs.length < MERGE_SOURCE_THRESHOLD
-        : !songs.length;
+    // 找完整版/自动换源时必须合并所有源：网易云搜得到不代表其音源可播，
+    // QQ/酷狗同曲往往才是真正能播放的候选。普通搜索仍只用第一个有结果的源。
+    const needMoreSources = merge || !songs.length;
     if (needMoreSources) {
         // QQ 音乐与酷狗之间没有依赖，并发跑 ——
         // 原来是串行，白白多花一个源的往返时间。
@@ -1725,16 +1725,24 @@ const AGGREGATOR_MIN_FULL_TRACKS = 2;
  * QQ 与酷狗只能一个个取，试太多会拖垮整体耗时。
  */
 function limitCandidates(songs) {
-    const used = { ne: 0, qq: 0, kg: 0 };
-    const out = [];
+    // 按来源轮询，避免前排被网易云占满，QQ/酷狗候选永远进不了取链批次。
+    const groups = { ne: [], qq: [], kg: [] };
     for (const song of songs) {
-        const parsed = parseSourceId(song?.id);
-        const quota = CANDIDATE_QUOTA[parsed.source] ?? 0;
-        if (used[parsed.source] >= quota) {
-            continue;
+        const source = parseSourceId(song?.id).source;
+        if (groups[source] && groups[source].length < CANDIDATE_QUOTA[source]) {
+            groups[source].push(song);
         }
-        used[parsed.source] += 1;
-        out.push(song);
+    }
+    const out = [];
+    let added = true;
+    while (added) {
+        added = false;
+        for (const source of ['ne', 'qq', 'kg']) {
+            if (groups[source].length) {
+                out.push(groups[source].shift());
+                added = true;
+            }
+        }
     }
     return out;
 }

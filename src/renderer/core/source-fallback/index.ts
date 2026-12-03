@@ -26,6 +26,7 @@ import { delay } from "@/common/time-util";
 import { probeMediaSource } from "./probe";
 import { isSourceKnownFailed, markSourceFailed } from "./cache";
 import {
+    buildCandidateAttempts,
     buildQualityLadder,
     clampTimeout,
     FallbackLayer,
@@ -37,7 +38,7 @@ import {
 } from "./pure.ts";
 
 /** 桌面版的整体预算（毫秒） */
-export const FALLBACK_BUDGET_DESKTOP = 8000;
+export const FALLBACK_BUDGET_DESKTOP = 45000;
 /** 网页版的整体预算（毫秒）：要多绕一跳服务端，还可能赶上冷启动 */
 export const FALLBACK_BUDGET_WEB = 15000;
 /** 桌面版单次探测超时（毫秒） */
@@ -131,8 +132,11 @@ async function trySource(
         return null;
     }
 
-    const source = await getSourceForQuality(musicItem, quality);
-    if (!source) {
+    const source = await Promise.race([
+        getSourceForQuality(musicItem, quality),
+        delay(clampTimeout(8000, remaining)).then(() => null),
+    ]);
+    if (!source || remainingBudget(deadline) <= 0) {
         return null;
     }
 
@@ -297,10 +301,7 @@ async function tryLocalSheet(
     }
 
     const result = await raceCandidates(
-        candidates.slice(0, 4).map((item) => ({
-            musicItem: item,
-            quality: "standard" as IMusic.IQualityKey,
-        })),
+        buildCandidateAttempts(candidates, options.currentQuality ?? "standard", 8),
         deadline,
         probeTimeout,
     );
@@ -321,7 +322,11 @@ async function tryCrossPlatform(
     probeTimeout: number,
     options: IFallbackOptions,
 ): Promise<IFallbackResult | null> {
-    const { items } = await searchAlternativeItems(musicItem);
+    const searched = await Promise.race([
+        searchAlternativeItems(musicItem),
+        delay(remainingBudget(deadline)).then(() => ({ items: [] as IMusic.IMusicItem[], conclusive: false })),
+    ]);
+    const { items } = searched;
     if (!items.length) {
         return null;
     }
@@ -335,10 +340,7 @@ async function tryCrossPlatform(
     }
 
     const result = await raceCandidates(
-        candidates.slice(0, 4).map((item) => ({
-            musicItem: item,
-            quality: "standard" as IMusic.IQualityKey,
-        })),
+        buildCandidateAttempts(candidates, options.currentQuality ?? "standard", 8),
         deadline,
         probeTimeout,
     );
@@ -366,10 +368,14 @@ export async function findPlayableSource(
     const deadline = Date.now() + (options.budgetMs ?? budget);
     const currentQuality = options.currentQuality ?? "standard";
 
+    // 各层独立限额，避免慢插件耗尽总预算后，最有价值的跨平台搜索根本没机会执行。
+    const samePlatformDeadline = Math.min(deadline, Date.now() + 8000);
+    const localSheetDeadline = Math.min(deadline, Date.now() + 5000);
+
     // 层 1：同平台
     const samePlatform = await trySamePlatform(
         musicItem,
-        deadline,
+        samePlatformDeadline,
         probe,
         currentQuality,
     );
@@ -383,7 +389,7 @@ export async function findPlayableSource(
     // 层 2：本地歌单里的同名条目
     const localSheet = await tryLocalSheet(
         musicItem,
-        deadline,
+        localSheetDeadline,
         probe,
         options,
     );

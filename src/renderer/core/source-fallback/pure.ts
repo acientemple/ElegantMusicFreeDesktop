@@ -349,6 +349,24 @@ export function pickCandidates<T extends IFallbackItem>(
     return usable;
 }
 
+/** 把候选条目展开成「条目 × 音质」尝试，避免固定 standard 漏掉可播音质。 */
+export function buildCandidateAttempts<T extends IFallbackItem>(
+    items: T[],
+    currentQuality: IMusic.IQualityKey = "standard",
+    itemLimit = 12,
+): Array<{ musicItem: T; quality: IMusic.IQualityKey }> {
+    const attempts: Array<{ musicItem: T; quality: IMusic.IQualityKey }> = [];
+    const ladder = buildQualityLadder(currentQuality, "lower");
+    for (const item of items.slice(0, itemLimit)) {
+        // 先标准音质探路，再依次降级；高档位留到用户主动选择时尝试。
+        const ordered = ["standard", ...ladder.filter((q) => q !== "standard")] as IMusic.IQualityKey[];
+        for (const quality of ordered) {
+            attempts.push({ musicItem: item, quality });
+        }
+    }
+    return attempts;
+}
+
 /** 剩余预算（毫秒），<= 0 表示已经超时 */
 export function remainingBudget(deadline: number, now = Date.now()): number {
     return deadline - now;

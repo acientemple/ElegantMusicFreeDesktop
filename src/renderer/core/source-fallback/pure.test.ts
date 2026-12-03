@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+    buildCandidateAttempts,
     buildQualityLadder,
     classifyProbeFailure,
     classifyProbeStatus,
@@ -330,4 +331,20 @@ test("换源层次从快到慢", () => {
         "local-sheet",
         "cross-platform",
     ]);
+});
+
+test("跨平台候选按条目展开音质，不再固定 standard", () => {
+    const items = [
+        { platform: "qq", id: "1", title: "A", artist: "B" },
+        { platform: "kugou", id: "2", title: "A", artist: "B" },
+    ];
+    const attempts = buildCandidateAttempts(items, "super", 2);
+    assert.equal(attempts.length, 8);
+    assert.deepEqual(attempts.slice(0, 4).map((it) => it.quality), ["standard", "super", "high", "low"]);
+    assert.equal(attempts[4].musicItem.platform, "kugou");
+});
+
+test("候选上限限制展开数量，避免救援请求无限增长", () => {
+    const items = Array.from({ length: 20 }, (_, i) => ({ platform: "qq", id: String(i) }));
+    assert.equal(buildCandidateAttempts(items, "standard", 3).length, 12);
 });

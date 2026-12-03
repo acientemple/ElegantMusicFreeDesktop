@@ -194,7 +194,7 @@ class TrackPlayer {
      * 换源本身也有失败的时候（新源也可能坏），
      * 不设上限的话会变成「A 换 B，B 换 A」无限循环。
      */
-    private static readonly MAX_SOURCE_FALLBACK = 3;
+    private static readonly MAX_SOURCE_FALLBACK = 5;
     /** 这一首歌已经换过几次源了 */
     private sourceFallbackCount = 0;
     /** 这一首歌换源时试过的条目（平台@id），避免来回换 */
@@ -396,7 +396,12 @@ class TrackPlayer {
                 });
                 this.setCurrentQuality(quality);
             }
-        }).catch(voidCallback);
+        }).catch(async () => {
+            if (currentMusic && this.isCurrentMusic(currentMusic)) {
+                toast.info(i18n.t("playback.searching_alternative_source"));
+            }
+            await this.switchToPlayableSource(currentMusic);
+        });
     }
 
 
@@ -522,7 +527,17 @@ class TrackPlayer {
             });
 
         } catch (e) {
-            // 播放失败
+            if (!this.isCurrentMusic(nextMusicItem)) {
+                return;
+            }
+            // 首次取源失败不能直接跳过：跨平台同曲可能完全可用。
+            // 先保留队列位置并提示正在救援，成功时 switchToPlayableSource 会直接换源播放。
+            toast.info(i18n.t("playback.searching_alternative_source"));
+            const switched = await this.switchToPlayableSource(nextMusicItem);
+            if (switched) {
+                return;
+            }
+            // 所有候选都失败后才沿用用户设置的失败策略。
             this.setCurrentQuality(AppConfig.getConfig("playMusic.defaultQuality"));
             this.audioController.reset();
             this.ee.emit(PlayerEvents.Error, nextMusicItem, e);
@@ -1174,6 +1189,7 @@ class TrackPlayer {
         this.triedFallbackItems.add(getMediaPrimaryKey(musicItem));
 
         const position = this.progress.currentTime || 0;
+        toast.info(i18n.t("playback.searching_alternative_source"));
         try {
             const result = await findPlayableSource(musicItem, {
                 triedItemKeys: [...this.triedFallbackItems],
@@ -1188,6 +1204,12 @@ class TrackPlayer {
             }
 
             this.triedFallbackItems.add(getMediaPrimaryKey(result.musicItem));
+            logger.logInfo("[source-fallback] 已找到可用音源", {
+                from: getMediaPrimaryKey(musicItem),
+                to: getMediaPrimaryKey(result.musicItem),
+                quality: result.quality,
+                layer: result.layer,
+            });
 
             if (shouldReplaceQueueItem(musicItem, result.musicItem)) {
                 /**
@@ -1196,11 +1218,16 @@ class TrackPlayer {
                  *
                  * 歌单不动（用户收藏的是「这首歌」，不是「这个平台的这个版本」）。
                  */
+                const fallbackCount = this.sourceFallbackCount;
+                const triedItems = new Set(this.triedFallbackItems);
                 await this.replaceMusic(musicItem, result.musicItem, {
                     play: false,
                     mediaSource: result.mediaSource,
                     quality: result.quality,
                 });
+                // replaceMusic 会切换当前条目并重置换源状态；同一首歌的救援不能因此清零。
+                this.sourceFallbackCount = fallbackCount;
+                this.triedFallbackItems = triedItems;
             }
 
             this.setCurrentQuality(result.quality);
