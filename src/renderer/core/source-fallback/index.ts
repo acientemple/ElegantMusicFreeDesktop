@@ -34,8 +34,12 @@ import {
     pickCandidates,
     pickSameSongItems,
     remainingBudget,
+    retryDelayMs,
+    SOURCE_FETCH_TIMEOUT,
     sourceKey,
+    TRANSIENT_RETRY_LIMIT,
 } from "./pure.ts";
+import { withHardTimeout } from "./timeout.ts";
 
 /** 桌面版的整体预算（毫秒） */
 export const FALLBACK_BUDGET_DESKTOP = 45000;
@@ -132,10 +136,26 @@ async function trySource(
         return null;
     }
 
-    const source = await Promise.race([
-        getSourceForQuality(musicItem, quality),
-        delay(clampTimeout(8000, remaining)).then(() => null),
-    ]);
+    let source: IPlugin.IMediaSourceResult | null = null;
+    for (let attempt = 0; attempt <= TRANSIENT_RETRY_LIMIT; attempt++) {
+        const available = remainingBudget(deadline);
+        if (available <= 0) {
+            break;
+        }
+        source = await withHardTimeout(
+            getSourceForQuality(musicItem, quality),
+            clampTimeout(SOURCE_FETCH_TIMEOUT, available),
+        );
+        if (source || attempt === TRANSIENT_RETRY_LIMIT) {
+            break;
+        }
+        // 取链超时或插件暂时报错：稍等重试一次；403/404 会在探测阶段直接淘汰。
+        const wait = retryDelayMs(attempt);
+        if (remainingBudget(deadline) <= wait) {
+            break;
+        }
+        await delay(wait);
+    }
     if (!source || remainingBudget(deadline) <= 0) {
         return null;
     }
@@ -284,10 +304,13 @@ async function tryLocalSheet(
     probeTimeout: number,
     options: IFallbackOptions,
 ): Promise<IFallbackResult | null> {
-    const sameSongs = await findSameSongInLibrary(
-        musicItem,
-        options.triedItemKeys,
+    const sameSongs = await withHardTimeout(
+        findSameSongInLibrary(musicItem, options.triedItemKeys),
+        remainingBudget(deadline),
     );
+    if (!sameSongs) {
+        return null;
+    }
     if (!sameSongs.length) {
         return null;
     }
@@ -322,10 +345,13 @@ async function tryCrossPlatform(
     probeTimeout: number,
     options: IFallbackOptions,
 ): Promise<IFallbackResult | null> {
-    const searched = await Promise.race([
+    const searched = await withHardTimeout(
         searchAlternativeItems(musicItem),
-        delay(remainingBudget(deadline)).then(() => ({ items: [] as IMusic.IMusicItem[], conclusive: false })),
-    ]);
+        remainingBudget(deadline),
+    );
+    if (!searched) {
+        return null;
+    }
     const { items } = searched;
     if (!items.length) {
         return null;
@@ -356,9 +382,9 @@ async function tryCrossPlatform(
  * @param musicItem 现在播不出来的歌
  * @returns 找到就返回能播的源；都试过了还不行就返回 null
  */
-export async function findPlayableSource(
+async function runFallback(
     musicItem: IMusic.IMusicItem,
-    options: IFallbackOptions = {},
+    options: IFallbackOptions,
 ): Promise<IFallbackResult | null> {
     if (!musicItem?.platform) {
         return null;
@@ -412,6 +438,24 @@ export async function findPlayableSource(
     }
 
     return null;
+}
+
+/**
+ * 救援总入口的最终看门狗。
+ *
+ * 各网络步骤已有独立超时，但插件、数据库或 IPC 仍可能在 race 之外挂住。
+ * 这里保证调用方一定会在预算加少量宽限后拿到结果，永远不把播放队列卡死。
+ */
+export async function findPlayableSource(
+    musicItem: IMusic.IMusicItem,
+    options: IFallbackOptions = {},
+): Promise<IFallbackResult | null> {
+    if (!musicItem?.platform) {
+        return null;
+    }
+    const { budget } = getBudgets();
+    const budgetMs = options.budgetMs ?? budget;
+    return withHardTimeout(runFallback(musicItem, options), budgetMs + 500);
 }
 
 /**

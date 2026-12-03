@@ -53,6 +53,8 @@ import {
     findPlayableSource,
     shouldReplaceQueueItem,
 } from "@renderer/core/source-fallback";
+import { withHardTimeout } from "@renderer/core/source-fallback/timeout";
+import { SOURCE_FETCH_TIMEOUT } from "@renderer/core/source-fallback/pure";
 import isLocalMusic from "@renderer/utils/is-local-music";
 import { i18n } from "@/shared/i18n/renderer";
 import { toast } from "react-toastify";
@@ -60,6 +62,9 @@ import {
     setupMediaSessionHandlers,
     updateMediaSessionPosition,
 } from "@renderer/core/track-player/media-session";
+
+/** 首次取源（含音质降级）的总预算；超时立即进入跨音源救援。 */
+const MEDIA_SOURCE_FETCH_BUDGET = 12000;
 
 const {
     musicQueueStore,
@@ -388,7 +393,14 @@ class TrackPlayer {
         this.fetchCurrentLyric();
 
         // 5. fetch music source
-        this.fetchMediaSource(currentMusic, defaultQuality).then(({ mediaSource, quality }) => {
+        withHardTimeout(
+            this.fetchMediaSource(currentMusic, defaultQuality),
+            MEDIA_SOURCE_FETCH_BUDGET,
+        ).then((fetched) => {
+            if (!fetched) {
+                throw new Error("media source resume timeout");
+            }
+            const { mediaSource, quality } = fetched;
             if (this.isCurrentMusic(currentMusic)) {
                 this.setTrack(mediaSource, currentMusic, {
                     seekTo: currentProgress,
@@ -473,7 +485,14 @@ class TrackPlayer {
         }
 
         try {
-            const { mediaSource, quality } = await this.fetchMediaSource(nextMusicItem, intendedQuality);
+            const fetched = await withHardTimeout(
+                this.fetchMediaSource(nextMusicItem, intendedQuality),
+                MEDIA_SOURCE_FETCH_BUDGET,
+            );
+            if (!fetched) {
+                throw new Error("media source fetch timeout");
+            }
+            const { mediaSource, quality } = fetched;
 
             if (!mediaSource.url) {
                 throw new Error("mediaSource.url is empty");
@@ -1082,13 +1101,15 @@ class TrackPlayer {
         // 2. 如果没有下载
         for (const quality of qualityOrder) {
             try {
-                mediaSource = await PluginManager.callPluginDelegateMethod(
-                    {
-                        platform: musicItem.platform,
-                    },
-                    "getMediaSource",
-                    musicItem,
-                    quality,
+                // 插件不实现取消；首次取源也必须由播放器收手，否则永远进不了救援。
+                mediaSource = await withHardTimeout(
+                    PluginManager.callPluginDelegateMethod(
+                        { platform: musicItem.platform },
+                        "getMediaSource",
+                        musicItem,
+                        quality,
+                    ),
+                    SOURCE_FETCH_TIMEOUT,
                 );
                 if (!mediaSource?.url) {
                     continue;
@@ -1140,11 +1161,18 @@ class TrackPlayer {
         // 从断掉的地方接着播
         const position = this.progress.currentTime || 0;
         try {
-            const { mediaSource, quality } = await this.fetchMediaSource(
-                musicItem,
-                this.currentQuality,
-                { preferLocal: false },
+            const fetched = await withHardTimeout(
+                this.fetchMediaSource(
+                    musicItem,
+                    this.currentQuality,
+                    { preferLocal: false },
+                ),
+                MEDIA_SOURCE_FETCH_BUDGET,
             );
+            if (!fetched) {
+                throw new Error("media source recovery timeout");
+            }
+            const { mediaSource, quality } = fetched;
             if (!mediaSource?.url || !this.isCurrentMusic(musicItem)) {
                 return;
             }
@@ -1191,10 +1219,24 @@ class TrackPlayer {
         const position = this.progress.currentTime || 0;
         toast.info(i18n.t("playback.searching_alternative_source"));
         try {
-            const result = await findPlayableSource(musicItem, {
-                triedItemKeys: [...this.triedFallbackItems],
-                currentQuality: this.currentQuality,
-            });
+            let result: Awaited<ReturnType<typeof findPlayableSource>> = null;
+            // 一轮救援最多 20 秒；卡住或暂时性失败后整轮重试一次。
+            // 两轮都无果才沿用用户的失败策略，绝不无限等待。
+            for (let round = 0; round < 2 && !result; round++) {
+                if (round > 0) {
+                    logger.logInfo("[source-fallback] 本轮救援未成功，重试一轮", {
+                        from: getMediaPrimaryKey(musicItem),
+                    });
+                }
+                result = await findPlayableSource(musicItem, {
+                    triedItemKeys: [...this.triedFallbackItems],
+                    currentQuality: this.currentQuality,
+                    budgetMs: 20000,
+                });
+                if (!result && round === 0 && this.isCurrentMusic(musicItem)) {
+                    await delay(500);
+                }
+            }
             if (!result) {
                 return false;
             }

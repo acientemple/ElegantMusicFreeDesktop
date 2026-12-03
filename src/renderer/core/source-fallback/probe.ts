@@ -11,7 +11,15 @@
  */
 
 import { resolveMediaUrl } from "@renderer/utils/media-url";
-import { classifyProbeFailure, classifyProbeStatus, ProbeVerdict } from "./pure.ts";
+import {
+    canRetryProbe,
+    classifyProbeFailure,
+    classifyProbeStatus,
+    ProbeVerdict,
+    retryDelayMs,
+    TRANSIENT_RETRY_LIMIT,
+} from "./pure.ts";
+import { withHardTimeout } from "./timeout.ts";
 
 export interface IProbeResult {
     /** 判定 */
@@ -43,38 +51,62 @@ export async function probeMediaSource(
         mediaSource.userAgent,
     );
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const deadline = Date.now() + timeoutMs;
+    let lastResult: IProbeResult = { verdict: "uncertain", error: "probe timeout" };
 
-    try {
-        const res = await fetch(url, {
-            method: "GET",
-            headers: {
-                // 只取头两个字节：够判断通不通，又不会把整首歌下下来
-                Range: "bytes=0-1",
-                ...(headers ?? {}),
-            },
-            signal: controller.signal,
-        });
-
-        // 服务器可能无视 Range 直接返回整个文件 —— 立刻掐掉，别把歌下完
+    for (let attempt = 0; attempt <= TRANSIENT_RETRY_LIMIT; attempt++) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) {
+            break;
+        }
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), remaining);
         try {
-            res.body?.cancel?.();
-        } catch {
-            // body 已经用掉了就算了
+            // 即使 fetch 的 abort 被底层实现忽略，外层硬超时也会放行后续候选。
+            const res = await withHardTimeout(
+                fetch(url, {
+                    method: "GET",
+                    headers: {
+                        // 只取头两个字节：够判断通不通，又不会把整首歌下下来
+                        Range: "bytes=0-1",
+                        ...(headers ?? {}),
+                    },
+                    signal: controller.signal,
+                }),
+                remaining,
+            );
+            if (!res) {
+                lastResult = { verdict: "uncertain", error: "probe timeout" };
+            } else {
+                // 服务器可能无视 Range 直接返回整个文件 —— 立刻掐掉，别把歌下完
+                try {
+                    res.body?.cancel?.();
+                } catch {
+                    // body 已经用掉了就算了
+                }
+                lastResult = {
+                    verdict: classifyProbeStatus(res.status),
+                    status: res.status,
+                };
+            }
+        } catch (e) {
+            // 网络层失败说明不了源的好坏（有可能是本机断网了）
+            lastResult = {
+                verdict: classifyProbeFailure(e),
+                error: e instanceof Error ? e.message : String(e),
+            };
+        } finally {
+            clearTimeout(timer);
         }
 
-        return {
-            verdict: classifyProbeStatus(res.status),
-            status: res.status,
-        };
-    } catch (e) {
-        // 网络层失败说明不了源的好坏（有可能是本机断网了）
-        return {
-            verdict: classifyProbeFailure(e),
-            error: e instanceof Error ? e.message : String(e),
-        };
-    } finally {
-        clearTimeout(timer);
+        if (!canRetryProbe(lastResult.verdict) || attempt === TRANSIENT_RETRY_LIMIT) {
+            break;
+        }
+        const wait = retryDelayMs(attempt);
+        if (deadline - Date.now() <= wait) {
+            break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, wait));
     }
+    return lastResult;
 }

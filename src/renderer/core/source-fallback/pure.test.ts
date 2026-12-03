@@ -7,6 +7,7 @@ import {
     classifyProbeFailure,
     classifyProbeStatus,
     clampTimeout,
+    canRetryProbe,
     fallbackLayers,
     findSameSongInSheets,
     isSameSongEntry,
@@ -15,6 +16,7 @@ import {
     pickCandidates,
     pickSameSongItems,
     remainingBudget,
+    retryDelayMs,
     sourceKey,
 } from "./pure.ts";
 
@@ -319,6 +321,18 @@ test("剩余预算与超时夹取", () => {
     assert.equal(clampTimeout(1500, 3000), 1500);
     assert.equal(clampTimeout(1500, 0), 0);
     assert.equal(clampTimeout(1500, -100), 0);
+});
+
+test("只有暂时性探测失败才重试", () => {
+    assert.equal(canRetryProbe("uncertain"), true);
+    assert.equal(canRetryProbe("broken"), false);
+    assert.equal(canRetryProbe("ok"), false);
+});
+
+test("重试退避逐次延长，避免连续猛打接口", () => {
+    assert.equal(retryDelayMs(0), 300);
+    assert.equal(retryDelayMs(1), 600);
+    assert.equal(retryDelayMs(2), 1200);
 });
 
 /* ------------------------------------------------------------------ *

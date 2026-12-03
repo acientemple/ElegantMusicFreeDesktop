@@ -367,6 +367,20 @@ export function buildCandidateAttempts<T extends IFallbackItem>(
     return attempts;
 }
 
+/** 插件取链的单次硬超时（毫秒）。插件不实现取消，也必须由调用方收手。 */
+export const SOURCE_FETCH_TIMEOUT = 8000;
+/** 暂时性失败的重试次数（不含首次）。只重试超时/5xx，不重试 403/404。 */
+export const TRANSIENT_RETRY_LIMIT = 2;
+/** 重试退避：300ms、600ms，避免网络刚恢复时继续猛打接口。 */
+export function retryDelayMs(retryIndex: number): number {
+    return 300 * 2 ** Math.max(0, retryIndex);
+}
+
+/** 暂时性失败才值得重试；确定坏掉的源直接换下一条。 */
+export function canRetryProbe(verdict: ProbeVerdict): boolean {
+    return verdict === "uncertain";
+}
+
 /** 剩余预算（毫秒），<= 0 表示已经超时 */
 export function remainingBudget(deadline: number, now = Date.now()): number {
     return deadline - now;
