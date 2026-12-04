@@ -1,0 +1,161 @@
+name: 保活 Web 服务
+
+# Render 免费层的 Web 服务在 **15 分钟没有任何入站流量** 时会被停掉，
+# 下一次访问要等冷启动（实测 13.7s，最长可能 1 分钟）——
+# 这段时间网关等不到源站就绪，用户拿到的是 **502**。
+#
+# 免费层无法通过 Blueprint 关闭休眠（平台行为，不是配置项），
+# 所以用外部请求把它「喂」着，机器就一直醒着。
+#
+# 方案选型（为什么不用其他几个）：
+#
+# | 方案 | 为什么不用 |
+# | --- | --- |
+# | Render Cron Job | **没有免费实例类型**，每个 cron 服务最低 $1/月。按秒计费，最低消费反而更高 |
+# | UptimeRobot / cron-job.org | 要注册第三方账号，密钥不在仓库里，配置不可复现、不可 code review |
+# | 应用内部 setInterval | **完全无效** —— 机器被停掉时进程一起没了，定时器跟着死，醒不过来 |
+# | GitHub Actions | 仓库公开 → Actions 免费；配置全在仓库里，可复现、可审阅 |
+#
+# 频率设计：
+# - Render 阈值 15 分钟 → 理论上 14 分钟打一次就够
+# - 但 GitHub 的 schedule 事件在高峰期会**延迟甚至丢弃**（官方文档明确说了），
+#   所以取 10 分钟，留出足够余量
+# - Actions 定时任务最短 5 分钟一次，10 分钟完全在允许范围内
+
+on:
+  schedule:
+    # 每 10 分钟一次（UTC）。避开整点 —— 整点是 GitHub Actions 的高峰期，
+    # 延迟概率最高。分钟数取 3/13/23/33/43/53 分散开。
+    - cron: "3,13,23,33,43,53 * * * *"
+  workflow_dispatch: # 手动触发，方便立刻验证一次
+
+permissions:
+  contents: read
+  issues: write # 连续失败时开 issue 告警
+
+concurrency:
+  # 保活任务必须串行：上一轮还没跑完就不要叠加下一轮
+  group: keep-alive-render
+  cancel-in-progress: false
+
+jobs:
+  ping:
+    name: 保活探测
+    runs-on: ubuntu-latest
+    # 给冷启动留足时间：机器被停后第一次请求要等它起来
+    timeout-minutes: 5
+    steps:
+      - name: 探测服务并记录冷启动情况
+        id: probe
+        env:
+          # 仓库变量优先（Settings → Secrets and variables → Actions → Variables），
+          # 没配就用仓库里的默认地址。
+          TARGET_URL: ${{ vars.KEEP_ALIVE_TARGET_URL || 'https://musicfree-web.onrender.com' }}
+          PROBE_PATH: ${{ vars.KEEP_ALIVE_PROBE_PATH || '/api/health' }}
+        run: |
+          set -uo pipefail
+
+          url="${TARGET_URL}${PROBE_PATH}"
+          echo "探测：${url}"
+
+          # 记录开始时间，用来判断这次是不是冷启动（冷启动会明显更慢）
+          start=$(date +%s%3N)
+          # --max-time 90：冷启动最长可能 1 分钟左右，别设太短
+          # --retry 2 --retry-delay 3：网络抖动时重试
+          code=$(curl -sS -o /tmp/probe_body.txt -w '%{http_code}' \
+            --max-time 90 --retry 2 --retry-delay 3 \
+            "$url" 2>/tmp/probe_err.txt) || code="000"
+          elapsed=$(( $(date +%s%3N) - start ))
+
+          body=$(head -c 200 /tmp/probe_body.txt 2>/dev/null | tr -d '\n' || echo "")
+
+          echo "状态码：${code}"
+          echo "耗时：${elapsed} ms"
+          echo "响应体：${body}"
+
+          # 状态码传给后续步骤（告警要用）
+          echo "code=${code}" >> "$GITHUB_OUTPUT"
+          echo "elapsed=${elapsed}" >> "$GITHUB_OUTPUT"
+
+          # 冷启动判定：超过 3 秒基本就是刚被唤醒
+          if [ "${code}" = "200" ] && [ "${elapsed}" -gt 3000 ]; then
+            echo "cold_start=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::本次探测耗时 ${elapsed}ms，服务刚被唤醒（冷启动）"
+          else
+            echo "cold_start=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          # 兜底校验：200 但返回的是 HTML，说明请求落到了 SPA 回退而不是真接口。
+          # 这种情况在「探测路径写错」或「线上还没部署带该端点的版本」时会出现，
+          # 必须当成失败 —— 否则保活会「假成功」，实际什么都没探到。
+          if [ "${code}" = "200" ] && echo "${body}" | grep -qi "<!doctype html"; then
+            echo "::error::探测返回的是 HTML（SPA 回退），不是 JSON 接口响应 —— 探测路径可能写错"
+            echo "failed=true" >> "$GITHUB_OUTPUT"
+          elif [ "${code}" != "200" ]; then
+            echo "::error::探测失败，状态码 ${code}（${url}）"
+            echo "failed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "failed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 失败时告警（开 issue）
+        if: steps.probe.outputs.failed == 'true'
+        uses: actions/github-script@v7
+        env:
+          # 状态码从上一个 step 的 output 取 —— 不能在同一步骤的 env 里引用自己的 output
+          PROBE_CODE: ${{ steps.probe.outputs.code }}
+          PROBE_ELAPSED: ${{ steps.probe.outputs.elapsed }}
+          PROBE_URL: ${{ vars.KEEP_ALIVE_TARGET_URL || 'https://musicfree-web.onrender.com' }}${{ vars.KEEP_ALIVE_PROBE_PATH || '/api/health' }}
+        with:
+          script: |
+            const title = '【保活告警】Web 服务探测失败';
+            const body = [
+              `探测地址：\`${process.env.PROBE_URL}\``,
+              '',
+              `- 时间：${new Date().toISOString()}`,
+              `- 状态码：${process.env.PROBE_CODE || '未知'}`,
+              `- 耗时：${process.env.PROBE_ELAPSED || '未知'} ms`,
+              '',
+              '可能原因：',
+              '1. 服务被 Render 重启（部署 / OOM）',
+              '2. 冷启动超过网关超时',
+              '3. 实例不可用',
+              '',
+              '排查步骤见 `docs/web-deployment.md` 的「502 排查」章节。',
+            ].join('\n');
+
+            const { owner, repo } = context.repo;
+
+            // 标签可能不存在 —— 带不存在的标签建 issue 会直接失败，
+            // 所以先确保标签存在（不存在就建一个）。
+            const labelName = 'keep-alive-alert';
+            try {
+              await github.rest.issues.getLabel({ owner, repo, name: labelName });
+            } catch {
+              await github.rest.issues.createLabel({
+                owner, repo,
+                name: labelName,
+                color: 'd93f0b',
+                description: '保活探测失败告警',
+              });
+              core.info(`已创建标签 ${labelName}`);
+            }
+
+            // 同名 issue 已存在就不重复开，避免刷屏
+            const existing = await github.rest.issues.listForRepo({
+              owner, repo, state: 'open', labels: labelName,
+            });
+            if (existing.data.length > 0) {
+              await github.rest.issues.createComment({
+                owner, repo, issue_number: existing.data[0].number,
+                body: `保活探测再次失败。\n\n${body}`,
+              });
+              core.info(`已在 issue #${existing.data[0].number} 下追加评论`);
+            } else {
+              const issue = await github.rest.issues.create({
+                owner, repo, title,
+                body,
+                labels: [labelName],
+              });
+              core.info(`已创建告警 issue #${issue.data.number}`);
+            }
