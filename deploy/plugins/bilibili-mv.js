@@ -1037,7 +1037,7 @@ function candidateHasArtist(video, artist) {
 module.exports = {
     platform: PLATFORM,
     version: '1.3.0',
-    author: 'MusicFree',
+    author: 'BaiduDock',
     module: '搜索',
     defaultSearchType: 'music',
     // 歌词检索走视频检索，选中后由 getLyric 取回该视频的字幕

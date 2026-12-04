@@ -1067,7 +1067,7 @@ function extractDissId(input) {
 module.exports = {
     platform: PLATFORM,
     version: '1.2.0',
-    author: 'MusicFree',
+    author: 'BaiduDock',
     description: 'QQ音乐榜单与热门歌单：榜单分类浏览、歌单曲目、在线播放、歌词、完整版搜索与伴奏候选',
     module: '榜单',
     defaultSearchType: 'music',

@@ -468,7 +468,7 @@ module.exports = {
     // platform 是数据键，改名会让历史条目对不上；界面显示用这个名字
     displayName: '网易热门',
     version: '1.3.0',
-    author: 'MusicFree',
+    author: 'BaiduDock',
     description:
         '「热门歌单」是历史平台标识，检索能力已并入「网易音乐」插件；这里只保留播放与歌词，保证老歌单里的条目照常能播',
     cacheControl: 'no-cache',

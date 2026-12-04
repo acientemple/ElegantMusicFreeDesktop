@@ -318,7 +318,7 @@ const SEARCHERS = [
 module.exports = {
     platform: '免费音乐聚合',
     version: '1.0.0',
-    author: 'MusicFree Desktop',
+    author: 'BaiduDock',
     description:
         '聚合 Jamendo / Free Music Archive / ccMixter / Freesound / Mixkit 五个免版权音乐站，可直接播放',
     supportedSearchType: ['music'],

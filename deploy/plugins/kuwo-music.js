@@ -292,7 +292,7 @@ function toMusicItem(song) {
 module.exports = {
     platform: PLATFORM,
     version: '1.0.0',
-    author: 'MusicFree',
+    author: 'BaiduDock',
     module: '搜索',
     description:
         '酷我音乐歌单检索：搜索页的「歌单」标签页多一个酷我来源，可直接打开歌单并在线播放',

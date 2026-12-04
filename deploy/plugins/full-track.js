@@ -2811,7 +2811,7 @@ module.exports = {
     // 所以显示名单独放在 displayName 上。
     displayName: '自由音乐',
     version: '1.11.0',
-    author: 'MusicFree',
+    author: 'BaiduDock',
     description:
         '自由音乐：网易云 / QQ音乐 / 酷狗多源检索，只返回能整轨播放的歌曲，并可按歌名找出同一首歌的其他完整版本；唱卡拉OK 时还能找出伴奏与卡拉OK伴唱版本；专辑 / 歌手 / 歌单也是多源合并，网易云被风控挡住时仍有结果',
     cacheControl: 'no-cache',

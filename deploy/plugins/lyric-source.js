@@ -957,7 +957,7 @@ async function searchAllSources(query, page, deadline) {
 module.exports = {
     platform: PLATFORM,
     version: '1.3.0',
-    author: 'MusicFree',
+    author: 'BaiduDock',
     module: '歌词',
     defaultSearchType: 'lyric',
     supportedSearchType: ['lyric'],

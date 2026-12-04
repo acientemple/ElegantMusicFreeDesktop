@@ -1201,7 +1201,7 @@ module.exports = {
     description:
         '网易云音乐：排行榜、热门歌单分类浏览、专辑 / 歌手 / 歌单检索、在线播放与歌词；网易云检索被风控挡住时，专辑 / 歌手 / 歌单会自动退回酷狗，酷狗拿不到音源的曲目再按同名去 QQ 音乐取流',
     version: '1.7.0',
-    author: 'MusicFree',
+    author: 'BaiduDock',
     module: '榜单',
     defaultSearchType: 'music',
     // lyric 走歌曲检索（SEARCH_TYPE.lyric = 1），选中后由 getLyric 取回歌词
