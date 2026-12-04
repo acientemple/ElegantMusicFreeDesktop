@@ -431,7 +431,15 @@ Render 免费层 15 分钟无流量即休眠，**无法通过 Blueprint 关闭**
 
 ### 保活是怎么配的
 
-`.github/workflows/keep-alive.yml`：
+`.github/workflows/keep-alive.yml` 有**两条触发链路**，并行工作：
+
+| 触发器 | 状态 | 说明 |
+| --- | --- | --- |
+| `schedule`（cron） | 已配置，**但实测尚未开始自动触发** | 见下方「schedule 不触发的实测」。一旦生效就是最省事的方案 |
+| `repository_dispatch` | **已验证可用** | 由外部调度器用 HTTP 请求触发，不依赖 GitHub 调度器状态 |
+| `workflow_dispatch` | 已验证可用 | 手动触发，用于排查 |
+
+配置项：
 
 | 项 | 取值 | 为什么 |
 | --- | --- | --- |
@@ -441,12 +449,38 @@ Render 免费层 15 分钟无流量即休眠，**无法通过 Blueprint 关闭**
 | 并发 | `group: keep-alive-render`，`cancel-in-progress: false` | 保活必须串行，上一轮没跑完不要叠加 |
 | 告警 | 失败时开 GitHub issue（同名 issue 只追加评论，不刷屏） | 仓库公开，`issues: write` 权限即可，不需要额外密钥 |
 
+### schedule 不触发的实测（2026-12-04）
+
+工作流推送后 **2 小时仍未触发过一次 schedule 事件**：
+
+- 该仓库历史上 schedule 事件数始终为 **0**（首次使用该机制）
+- 手动触发（`workflow_dispatch`）**每次都成功**，工作流本身没问题
+- 推空提交（不改变文件）也没用
+- 远端文件内容经 API 核对**完全正确**（cron 语法合法，逗号列表是 GitHub 官方支持的值列表分隔符）
+- Actions 已启用（`enabled: true`）、工作流 `state: active`、默认分支是 master
+
+结论：**GitHub 的 schedule 调度器对首次添加的定时工作流有很长的索引延迟**，
+期间既不触发也不报错。所以保活不能只押在这条链路上。
+
+**因此**：必须配一个 `repository_dispatch` 触发的外部调度器兜底。
+外部调度器（如 cron-job.org）每 10 分钟调一次：
+
+```bash
+curl -X POST \
+  -H "Accept: application/vnd.github+json" \
+  -H "Authorization: token <PAT，需 repo 权限>" \
+  https://api.github.com/repos/baidudock/ElegantMusicFreeDesktop/dispatches \
+  -d '{"event_type":"keep-alive"}'
+```
+
+这条链路不经过 GitHub 的 schedule 调度器，行为可预测（已实测触发并运行成功）。
+
 **为什么不用其他方案**：
 
 | 方案 | 为什么不用 |
 | --- | --- |
 | Render Cron Job | **没有免费实例类型**，每个 cron 服务最低 $1/月，按秒计费反而更贵 |
-| UptimeRobot / cron-job.org | 要注册第三方账号，密钥不在仓库里，配置不可复现、不可 code review |
+| UptimeRobot / cron-job.org 直接打 `/api/health` | 要注册第三方账号，密钥不在仓库里，配置不可复现、不可 code review。**但用它调 `repository_dispatch` 反而合适** —— 那只需要一个 PAT |
 | 应用内部 `setInterval` | **完全无效** —— 机器被停掉时进程一起没了，定时器跟着死，醒不过来 |
 
 ### 保活的已知限制
