@@ -367,7 +367,10 @@
     "karaoke_karaoke_tag": "伴唱",
     "karaoke_mv_tag": "MV",
     "update_needs_admin": "程式安裝在系統目錄，安裝時系統會彈出管理員權限確認，請允許後等待更新完成。",
-    "update_auto_install": "下載完成後將自動結束並覆蓋安裝，無需手動操作。"
+    "update_auto_install": "下載完成後將自動結束並覆蓋安裝，無需手動操作。",
+    "update_no_digest_title": "該版本缺少校驗摘要，無法自動安裝",
+    "update_no_digest_desc": "發布頁沒有提供 SHA256 校驗值，無法確認下載檔案的完整性，因此已停用一鍵更新。請到發布頁手動下載安裝。",
+    "update_digest_label": "校驗值 (SHA256)："
   },
   "panel": {
     "play_list_song_num": "播放清單（{{number}} 首歌曲）",

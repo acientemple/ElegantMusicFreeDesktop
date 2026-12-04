@@ -26,6 +26,15 @@ declare namespace ICommon {
         installable?: boolean;
         /** 安装时是否需要管理员权限（装在 Program Files 时为 true） */
         needsAdmin?: boolean;
+        /**
+         * 发布页是否提供了可信的校验摘要。
+         * 为 false 时不允许自动安装 —— 没有摘要就无法确认下载物完整性。
+         */
+        verifiable?: boolean;
+        /** 发布页声明的 SHA256 摘要（十六进制） */
+        assetDigest?: string;
+        /** 摘要短显示形式，用于界面提示 */
+        digestShort?: string;
     };
   }
 

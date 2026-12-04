@@ -188,6 +188,24 @@ export default function Update(props: IUpdateProps) {
                         </div>
                     ) : null}
 
+                    {update.verifiable === false ? (
+                        <div className="update-warning">
+                            <div className="warning-title">
+                                {t("modal.update_no_digest_title")}
+                            </div>
+                            <div className="warning-desc">
+                                {t("modal.update_no_digest_desc")}
+                            </div>
+                        </div>
+                    ) : null}
+
+                    {update.verifiable && update.digestShort ? (
+                        <div className="update-digest">
+                            {t("modal.update_digest_label")}
+                            <code>{update.digestShort}</code>
+                        </div>
+                    ) : null}
+
                     {state === "downloading" ? (
                         <div className="update-progress">
                             <div className="bar">

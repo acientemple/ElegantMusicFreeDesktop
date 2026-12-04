@@ -43,11 +43,11 @@
 
 ## 二、发现的问题（按严重程度排序）
 
-### 2.1 【高】自更新器无完整性校验
+### 2.1 【高】自更新器无完整性校验 ✅ 已修复（2026-12-05）
 
-**位置**：`src/main/updater/index.ts`、`extract.ts`
+**原位置**：`src/main/updater/index.ts`、`extract.ts`
 
-**现象**：更新流程为
+**原现象**：更新流程为
 ```
 fetchGitHubReleases → 下载 zip → extractZip → locateAppRoot → 覆盖安装
 ```
@@ -59,18 +59,44 @@ fetchGitHubReleases → 下载 zip → extractZip → locateAppRoot → 覆盖�
 **风险**：GitHub Release 若被投毒、下载链路被劫持、或 CDN 缓存污染，
 恶意 zip 会被解压覆盖到用户安装目录并以应用权限运行。
 
-**修复路径**（已核实可行性）：
-1. `fetchGithubReleases()` 当前没解析 `assets[].digest`——GitHub API 已返回
-   形如 `sha256:abc123...` 的字段，加上即可
-2. `download()` 用 `axios` 流式下载，可在 `data` 事件里同步喂给
-   `createHash("sha256")`，不额外读一遍磁盘
-3. 写完后比对，不符则删除文件并报错
+**已实施方案**：
 
-全程改动集中在一个文件，成本极低。这是投入产出比最高的一项安全改进。
+新增 `src/main/updater/verify/` 模块（纯逻辑 + I/O 分层）：
 
-**注意**：便携 zip 与安装包的 hash 不同（安装包由本地 Inno Setup 构建），
-需按 asset 名称区分——CI 产出的 `*-portable.zip` 有 digest，
-本地补发的安装包 asset 可能没有，无 digest 时应明确告警而非静默跳过。
+| 文件 | 职责 |
+| --- | --- |
+| `verify/pure.ts` | 摘要解析、闸门判定、比对、短显示、tag 解析（零依赖） |
+| `verify/pure.test.ts` | 22 项单测 |
+| `verify/index.ts` | 流式 SHA256、GitHub 摘要查询 |
+
+1. **期望值由主进程独立获取**：不采信渲染进程传入的任何摘要，
+   而是用资产地址反查 tag，调 `releases/tags/<tag>` 取 `assets[].digest`。
+   渲染进程即使被篡改，也拿不到「能通过校验的假摘要」。
+2. **下载时流式计算 SHA256**：在 `data` 事件里同步喂给
+   `createHash("sha256")`，不额外读一遍磁盘（更新包上百 MB）。
+3. **不符即中止**：校验失败删除文件、抛错、状态置 `error`，绝不进入解压。
+4. **安装前兜底复验**：下载完成到点击安装之间磁盘文件可能被换掉，
+   `install()` 入口再核对一次摘要，且期望值重新向 GitHub 查询。
+5. **没有摘要就不装**：解析不出合法 `sha256` 时 `installable` 置 false，
+   界面引导用户到发布页手动下载 —— 按审计要求「明确告警而非静默跳过」。
+
+**顺带修掉的隐性缺陷**：`selectBestCandidate` 按 semver 只比大小，
+`version.json` 源候选排在前面且不带 `assetName`，
+同版本时 GitHub 候选不替换它 → `assetName` 为空 → `installable` 恒为 false
+→ 自动更新路径根本走不通，SHA256 校验也没有执行机会。
+现改为同版本时按「完整度评分」（有资产 +2、有摘要 +1）取更完整的那个。
+
+**验证**：
+- `npm test` 631 项全过（原 603 项，新增 28 项）
+- `npx tsc --noEmit` 无错误；`npx eslint ./src` 0 error（245 历史 warning）
+- `npm run verify:conventions` 通过（i18n 三语 key 同步 + pure 模块零依赖与单测配套）
+- `npx electron-forge package` 打包通过，产物中确认含新校验逻辑
+- 本地验证四条分支：一致→放行 / 不一致→中止 / 截断→中止 / 缺摘要→中止
+- 篡改模拟：下载流中改 1 字节即被拦截
+
+**仍存局限**：SHA256 只能防传输链路与缓存污染，
+不能防「Release 资产本身被投毒」——攻击者若能改 Release，也能同时改 digest。
+彻底解决需要代码签名（GPG/代码签名证书），不在本次范围。
 
 ---
 
@@ -175,14 +201,14 @@ BrowserWindow），进程退出时自动释放，不算真正泄漏。但 `messa
 
 ## 四、建议优先级
 
-| 优先级 | 项 | 投入 | 收益 |
-| --- | --- | --- | --- |
-| P0 | 更新器加 SHA256 校验 | 小（半天） | 阻断供应链攻击 |
-| P1 | 权限请求按类型/来源白名单 | 小 | 收敛插件权限面 |
-| P1 | 歌单恢复输入校验 + 事务性 | 中 | 防止数据损坏 |
-| P2 | 长生命周期监听器 dispose 契约 | 中 | 消除潜在累积 |
-| P2 | 评估 contextIsolation 可行性 | 大 | 根本性安全提升 |
-| P3 | 高风险模块补测试 | 中 | 长期质量 |
+| 优先级 | 项 | 投入 | 收益 | 状态 |
+| --- | --- | --- | --- | --- |
+| P0 | 更新器加 SHA256 校验 | 小（半天） | 阻断供应链攻击 | ✅ 已完成 2026-12-05 |
+| P1 | 权限请求按类型/来源白名单 | 小 | 收敛插件权限面 | 待办 |
+| P1 | 歌单恢复输入校验 + 事务性 | 中 | 防止数据损坏 | 待办 |
+| P2 | 长生命周期监听器 dispose 契约 | 中 | 消除潜在累积 | 待办 |
+| P2 | 评估 contextIsolation 可行性 | 大 | 根本性安全提升 | 待办 |
+| P3 | 高风险模块补测试 | 中 | 长期质量 | 待办 |
 
 ---
 

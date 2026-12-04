@@ -1,5 +1,6 @@
 import { app, ipcMain } from "electron";
 import axios from "axios";
+import crypto from "crypto";
 import fs from "fs/promises";
 import originalFs from "fs";
 import path from "path";
@@ -34,6 +35,13 @@ import {
     resolveInstallMode,
     resolveStagingRoot,
 } from "./install-mode/pure";
+import { fetchAssetDigest, hashFileSha256 } from "./verify";
+import {
+    describeMismatch,
+    matchDigest,
+    resolveVerifyMode,
+    shortDigest,
+} from "./verify/pure";
 import { IWindowManager } from "@/types/main/window-manager";
 
 /** 更新前需要备份的 userData 内容 */
@@ -87,6 +95,8 @@ class Updater {
     private windowManager: IWindowManager;
     private downloadController: AbortController | null = null;
     private downloadedFilePath: string | null = null;
+    /** 本次下载的资产地址，安装前复验时用来反查官方摘要 */
+    private downloadedAssetUrl: string | null = null;
     /** 本次下载是否被用户主动取消 */
     private downloadCancelled = false;
 
@@ -193,10 +203,22 @@ class Updater {
             const needsAdmin =
                 mode === "installed" &&
                 !(await isWritable(path.dirname(app.getPath("exe"))));
+            // 完整性校验：发布页给了摘要才允许自动安装。
+            // 没有摘要说明没法确认下载到的东西就是发版人发的东西，
+            // 这种情况下宁可让用户去下载页手动更新，也不能跳过校验。
+            const verifyMode = resolveVerifyMode(best.assetDigest);
             updateInfo.update = {
                 ...best,
-                installable: isAutoInstallable(mode) && !!best.assetName,
+                installable:
+                    isAutoInstallable(mode) &&
+                    !!best.assetName &&
+                    verifyMode === "enforce",
                 needsAdmin,
+                /** 没有可信摘要时，界面应改为引导用户手动下载 */
+                verifiable: verifyMode === "enforce",
+                digestShort: best.assetDigest
+                    ? shortDigest(best.assetDigest)
+                    : undefined,
             };
         }
         return updateInfo;
@@ -215,6 +237,7 @@ class Updater {
         await fs.mkdir(updatesDir, { recursive: true });
         const filePath = path.resolve(updatesDir, assetName);
         this.downloadedFilePath = filePath;
+        this.downloadedAssetUrl = assetUrl;
 
         this.downloadController = new AbortController();
         this.downloadCancelled = false;
@@ -225,6 +248,17 @@ class Updater {
 
         this.sendStatus("downloading");
         try {
+            // 期望摘要由主进程独立向 GitHub 查询，不采信渲染进程传进来的值。
+            // 这样即使渲染进程被篡改，也拿不到「能通过校验的假摘要」。
+            const expected = await fetchAssetDigest(assetUrl);
+            if (!expected) {
+                // 没有可信摘要就装不了 —— 宁可让用户手动更新。
+                await this.discardDownloadedFile(filePath);
+                throw new Error(
+                    "发布页未提供可用的校验摘要（SHA256），已中止自动更新。请到发布页手动下载。",
+                );
+            }
+
             const response = await axios.get(assetUrl, {
                 responseType: "stream",
                 signal: controller.signal,
@@ -235,9 +269,12 @@ class Updater {
             });
             const total = Number(response.headers["content-length"]) || 0;
             const writer = originalFs.createWriteStream(filePath);
+            // 下载过程中同步计算 SHA256，不额外读一遍磁盘
+            const hash = crypto.createHash("sha256");
 
             response.data.on("data", (chunk: Buffer) => {
                 downloaded += chunk.length;
+                hash.update(chunk);
                 const now = Date.now();
                 if (now - lastNotify > 200) {
                     lastNotify = now;
@@ -264,6 +301,22 @@ class Updater {
                 );
             });
 
+            const actualHex = hash.digest("hex");
+            if (!matchDigest(expected.hex, actualHex)) {
+                // 文件留着也没用，且不能让用户误以为可以继续安装
+                await this.discardDownloadedFile(filePath);
+                logger.logError(
+                    `更新包校验失败：期望 ${shortDigest(expected.hex)}，实际 ${shortDigest(actualHex)}`,
+                    new Error("digest mismatch"),
+                );
+                throw new Error(
+                    `更新包校验失败：${describeMismatch(expected.hex, actualHex)}。安装已中止，请重新下载。`,
+                );
+            }
+            logger.logInfo(
+                `更新包校验通过：sha256 ${shortDigest(actualHex)}`,
+            );
+
             this.sendProgress({
                 percent: 1,
                 downloaded,
@@ -281,6 +334,51 @@ class Updater {
             this.sendStatus("error");
             throw e;
         }
+    }
+
+    /** 丢弃校验失败的更新包，避免残留在磁盘上被误用 */
+    private async discardDownloadedFile(filePath: string) {
+        try {
+            await fs.rm(filePath, { force: true });
+        } catch (e) {
+            logger.logError("删除未通过校验的更新包失败", e as Error);
+        }
+        if (this.downloadedFilePath === filePath) {
+            this.downloadedFilePath = null;
+            this.downloadedAssetUrl = null;
+        }
+    }
+
+    /**
+     * 安装前的兜底复验。
+     *
+     * 期望摘要重新从 GitHub 官方 API 取，而不是复用下载时那份 ——
+     * 这样即使中途被改的是内存里的状态，也拦得住。
+     */
+    private async reverifyBeforeInstall(zipPath: string) {
+        const assetUrl = this.downloadedAssetUrl;
+        if (!assetUrl) {
+            throw new Error("更新包来源信息缺失，无法校验，已中止安装。");
+        }
+        const expected = await fetchAssetDigest(assetUrl);
+        if (!expected) {
+            await this.discardDownloadedFile(zipPath);
+            throw new Error(
+                "无法获取发布页的校验摘要，已中止安装。请到发布页手动下载。",
+            );
+        }
+        const actual = await hashFileSha256(zipPath);
+        if (!matchDigest(expected.hex, actual)) {
+            await this.discardDownloadedFile(zipPath);
+            logger.logError(
+                `安装前复验失败：期望 ${shortDigest(expected.hex)}，实际 ${shortDigest(actual)}`,
+                new Error("digest mismatch before install"),
+            );
+            throw new Error(
+                "更新包在下载后发生了变化，校验不通过，安装已中止。请重新下载。",
+            );
+        }
+        logger.logInfo("安装前复验通过");
     }
 
     private async cancelDownload() {
@@ -351,6 +449,11 @@ class Updater {
         if (!zipPath || !(await isFile(zipPath))) {
             throw new Error("没有可安装的更新包");
         }
+
+        // 兜底复验：下载完成到点安装之间，磁盘上的包可能被人换掉
+        // （或被别的进程改动）。安装前再核对一次摘要，成本极低，
+        // 但能把「下载时校验过」变成「即将装的东西确实是那个东西」。
+        await this.reverifyBeforeInstall(zipPath);
 
         this.sendStatus("installing");
 

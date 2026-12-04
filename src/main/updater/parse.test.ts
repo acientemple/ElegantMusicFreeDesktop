@@ -8,6 +8,7 @@ import {
     parseChangeLog,
     pickAsset,
     releaseToCandidate,
+    scoreCandidate,
     selectBestCandidate,
 } from "./parse.ts";
 import type { IGithubAsset, IGithubRelease, IUpdateCandidate } from "./parse.ts";
@@ -23,24 +24,32 @@ const realAssets: IGithubAsset[] = [
         browser_download_url:
             "https://github.com/baidudock/ElegantMusicFreeDesktop/releases/download/mf-v1.0.0-beta.6/MusicFree-1.0.0-beta.6-win32-x64-portable.zip",
         size: 116016549,
+        digest:
+            "sha256:15c3384a5d5faa4cf3a39e1a2e567502cd0168071af8ce4d5424c8ef01586c22",
     },
     {
         name: "MusicFree-payload.7z",
         browser_download_url:
             "https://github.com/baidudock/ElegantMusicFreeDesktop/releases/download/mf-v1.0.0-beta.6/MusicFree-payload.7z",
         size: 71843605,
+        digest:
+            "sha256:aefecea61ee79b5d16661a1476cf8391332d6bd0902d7c63b0909825057f145c",
     },
     {
         name: "MusicFreeSetup-1.0.0-beta.6.exe",
         browser_download_url:
             "https://github.com/baidudock/ElegantMusicFreeDesktop/releases/download/mf-v1.0.0-beta.6/MusicFreeSetup-1.0.0-beta.6.exe",
         size: 83215086,
+        digest:
+            "sha256:a0532ded7a332d2b2f06963095264c9e045b99fba5672c69ef08216d3e85657f",
     },
     {
         name: "MusicFreeSetup-Online-1.0.0-beta.6.exe",
         browser_download_url:
             "https://github.com/baidudock/ElegantMusicFreeDesktop/releases/download/mf-v1.0.0-beta.6/MusicFreeSetup-Online-1.0.0-beta.6.exe",
         size: 2378748,
+        digest:
+            "sha256:225edccc5cb88df301a4a7133071054dedf38577899f96e06f5825c65e68c6f1",
     },
 ];
 
@@ -103,6 +112,110 @@ describe("Release 解析", () => {
 
     it("空 body 返回空数组", () => {
         assert.deepEqual(parseChangeLog(""), []);
+    });
+});
+
+describe("资产摘要透出", () => {
+    it("候选带上发布页声明的 sha256 摘要", () => {
+        const candidate = releaseToCandidate(realRelease, "win32-x64");
+        assert.equal(
+            candidate?.assetDigest,
+            "15c3384a5d5faa4cf3a39e1a2e567502cd0168071af8ce4d5424c8ef01586c22",
+        );
+        assert.equal(candidate?.assetDigestAlgorithm, "sha256");
+    });
+
+    it("资产没有摘要时候选不带摘要字段", () => {
+        const assetsWithoutDigest: IGithubAsset[] = [
+            { ...realAssets[0], digest: undefined },
+        ];
+        const release: IGithubRelease = {
+            ...realRelease,
+            assets: assetsWithoutDigest,
+        };
+        const candidate = releaseToCandidate(release, "win32-x64");
+        assert.equal(candidate?.assetDigest, undefined);
+        assert.equal(candidate?.assetDigestAlgorithm, undefined);
+    });
+
+    it("非法摘要不会被当成可信摘要", () => {
+        const assetsWithBadDigest: IGithubAsset[] = [
+            { ...realAssets[0], digest: "sha256:not-a-real-hash" },
+        ];
+        const release: IGithubRelease = {
+            ...realRelease,
+            assets: assetsWithBadDigest,
+        };
+        const candidate = releaseToCandidate(release, "win32-x64");
+        assert.equal(candidate?.assetDigest, undefined);
+    });
+});
+
+describe("候选完整度评分", () => {
+    it("带资产与摘要的候选得分更高", () => {
+        const plain: IUpdateCandidate = {
+            version: "1.0.0",
+            changeLog: [],
+            download: [],
+        };
+        const withAsset: IUpdateCandidate = {
+            ...plain,
+            assetName: "MusicFree-1.0.0-win32-x64-portable.zip",
+        };
+        const withDigest: IUpdateCandidate = {
+            ...withAsset,
+            assetDigest: "a".repeat(64),
+        };
+        assert.ok(scoreCandidate(withDigest) > scoreCandidate(withAsset));
+        assert.ok(scoreCandidate(withAsset) > scoreCandidate(plain));
+    });
+});
+
+describe("同版本候选的取舍", () => {
+    it("version.json 候选在前时，仍应选中带资产的 GitHub 候选", () => {
+        // 曾经的真实缺陷：两个更新源给出同一个版本号，
+        // version.json 排在前面且不带 assetName，
+        // 按 semver「不是更大」就不替换，导致 assetName 为空，
+        // 界面判为不可自动安装 —— 自动更新与完整性校验都无从谈起。
+        const fromVersionJson: IUpdateCandidate = {
+            version: "1.0.0-beta.7",
+            changeLog: ["来自 version.json"],
+            download: [
+                "https://github.com/baidudock/ElegantMusicFreeDesktop/releases/tag/mf-v1.0.0-beta.7",
+            ],
+        };
+        const fromGithub: IUpdateCandidate = {
+            version: "1.0.0-beta.7",
+            changeLog: ["来自 GitHub Release"],
+            download: [
+                "https://github.com/baidudock/ElegantMusicFreeDesktop/releases/download/mf-v1.0.0-beta.7/MusicFree-1.0.0-beta.7-win32-x64-portable.zip",
+            ],
+            assetName: "MusicFree-1.0.0-beta.7-win32-x64-portable.zip",
+            assetDigest: "a".repeat(64),
+        };
+        const best = selectBestCandidate(
+            [fromVersionJson, fromGithub],
+            "1.0.0-beta.6",
+        );
+        assert.equal(best?.assetName, "MusicFree-1.0.0-beta.7-win32-x64-portable.zip");
+        assert.equal(best?.assetDigest, "a".repeat(64));
+    });
+
+    it("版本更高的候选仍然胜出，不受完整度影响", () => {
+        const lower: IUpdateCandidate = {
+            version: "1.0.0-beta.6",
+            changeLog: [],
+            download: [],
+            assetName: "a.zip",
+            assetDigest: "a".repeat(64),
+        };
+        const higher: IUpdateCandidate = {
+            version: "1.0.0-beta.7",
+            changeLog: [],
+            download: [],
+        };
+        const best = selectBestCandidate([lower, higher], "1.0.0-beta.5");
+        assert.equal(best?.version, "1.0.0-beta.7");
     });
 });
 

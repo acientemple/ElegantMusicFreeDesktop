@@ -1,6 +1,7 @@
 import { compare } from "compare-versions";
 
 import { normalizeVersion } from "./version/pure.ts";
+import { parseDigest } from "./verify/pure.ts";
 
 export { normalizeVersion } from "./version/pure.ts";
 
@@ -8,6 +9,11 @@ export interface IGithubAsset {
     name: string;
     browser_download_url: string;
     size: number;
+    /**
+     * GitHub 提供的资产摘要，形如 `sha256:12a44887...`。
+     * 旧版资产或非 GitHub 来源可能没有这个字段。
+     */
+    digest?: string | null;
 }
 
 export interface IGithubRelease {
@@ -29,6 +35,14 @@ export interface IUpdateCandidate {
     releasePage?: string;
     assetName?: string;
     assetSize?: number;
+    /**
+     * 发布页声明的资产摘要（sha256 十六进制，不含算法前缀）。
+     * 没有可信摘要时自动安装会被阻断 —— 宁可让用户手动更新，
+     * 也不能跳过完整性校验。
+     */
+    assetDigest?: string;
+    /** 发布页上给出的校验算法，目前只有 sha256 */
+    assetDigestAlgorithm?: string;
 }
 
 /** 各平台可用的资产类型，按优先级排列 */
@@ -135,6 +149,7 @@ export function releaseToCandidate(
     if (!asset) {
         return null;
     }
+    const digest = parseDigest(asset.digest);
     return {
         version,
         changeLog: parseChangeLog(release.body),
@@ -143,7 +158,33 @@ export function releaseToCandidate(
         releasePage: release.html_url,
         assetName: asset.name,
         assetSize: asset.size,
+        ...(digest
+            ? {
+                assetDigest: digest.hex,
+                assetDigestAlgorithm: digest.algorithm,
+            }
+            : {}),
     };
+}
+
+/**
+ * 候选的「完整度」评分，用于同版本时的取舍。
+ *
+ * 背景：更新源有两路 —— `version.json`（只有版本号、变更日志、Release 页面地址）
+ * 与 GitHub Release API（有真实资产文件、文件名、大小、摘要）。
+ * 两者版本号常常相同，`version.json` 又排在前面，
+ * 若只按 semver 比大小，后者会被前者覆盖，
+ * 结果是 `assetName` 为空 → 界面判为不可自动安装。
+ */
+export function scoreCandidate(candidate: IUpdateCandidate): number {
+    let score = 0;
+    if (candidate.assetName) {
+        score += 2;
+    }
+    if (candidate.assetDigest) {
+        score += 1;
+    }
+    return score;
 }
 
 /** 取比当前版本新的候选里 semver 最高的那个 */
@@ -157,6 +198,14 @@ export function selectBestCandidate(
             continue;
         }
         if (!best || isNewerThan(candidate.version, best.version)) {
+            best = candidate;
+            continue;
+        }
+        // 版本相同：取完整度更高的那个（带资产与摘要的优先）
+        if (
+            !isNewerThan(best.version, candidate.version) &&
+            scoreCandidate(candidate) > scoreCandidate(best)
+        ) {
             best = candidate;
         }
     }
