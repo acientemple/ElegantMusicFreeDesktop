@@ -17,9 +17,31 @@
 | 静态资源压缩 | Brotli，1.5 MB → 419 KB | 响应头 `Content-Encoding: br` |
 | Cloudflare 缓存 | 全部 `DYNAMIC` | `cf-cache-status` |
 | 实际部署区域 | 美国西部（`gcp-us-west1-1`） | CNAME 解析 |
-| 线上 bundle | `index.33e8cdf7.js`（旧版） | 首页 HTML |
+| 线上 bundle | `index.33e8cdf7.js` | 首页 HTML |
 
 **结论**：瓶颈是 Render 免费层的 0.1 CPU + 跨境链路，不是前端代码。
+
+### 关于 bundle 文件名的说明（2026-12-05 更正）
+
+最初看到线上 bundle 名 `index.33e8cdf7.js` 与本机构建的
+`index.7c1d4ad5.js` 不同，误判为「线上是旧版」。**这是错的。**
+
+逐项验证线上 bundle 的实际内容：
+
+| 改动 | 特征串 | 线上命中 |
+| --- | --- | --- |
+| 音源预热 | `bytes=0-1` | ✓ |
+| HLS buffer 60s | `maxBufferLength:60` | ✓ |
+| 品牌改名 | `BaiduDock` | ✓ |
+
+服务端同样已是最新：`/api/health` 返回 `ready: true`（F4 改动），
+`/api/proxy` 已无 `set-cookie`（本轮修复）。
+
+**hash 不同的原因**：bundle 的 contenthash 由 webpack 基于文件路径等输入计算，
+Docker 构建在 Linux 容器内、本机构建在 Windows 上，路径分隔符差异导致 hash 不同，
+但**产物内容一致**。
+
+教训：**不要用文件名 hash 判断部署版本，要核对内容特征串**。
 
 ---
 
@@ -115,9 +137,18 @@ Set-Cookie: Hm_Iuvt_xxx=...; path=/; expires=...
 
 ---
 
-## 六、最重要的一句话
+## 六、部署状态（2026-12-05 核实）
 
-**仓库里已经有好几个优化没有上线**——线上 bundle 还是 `index.33e8cdf7.js`，
-而本地构建是 `index.7c1d4ad5.js`。预热、HLS buffer、Cookie 修复全都还躺在代码里。
+**线上已经跑着最新代码，无需重新部署。**
 
-在考虑任何新优化之前，先让 Render 重新部署一次。这是零成本、收益最确定的一步。
+误判经过：最初因 bundle 文件名 hash 与本机不同，以为线上是旧版。
+逐项核对内容特征串后确认——预热、HLS buffer、品牌改名、服务端
+`ready: true` 与 `set-cookie` 剥离全都已生效。
+
+详见第一节「关于 bundle 文件名的说明」。
+
+## 七、结论
+
+在「不付费」的约束下，前端与代理层可做的优化已基本做完。
+剩余瓶颈是 Render 免费层的 0.1 CPU 与跨境链路——这是平台规格问题，
+代码层面无法绕过。若将来接受付费，`starter` 实例（$7/月）是唯一的根治路径。
