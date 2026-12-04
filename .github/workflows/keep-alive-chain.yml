@@ -77,6 +77,9 @@ jobs:
           PREVIOUS_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
           # 等待分钟数，可用仓库变量覆盖
           WAIT_MINUTES: ${{ vars.KEEP_ALIVE_CHAIN_WAIT_MINUTES || '10' }}
+          # GITHUB_TOKEN **不会自动成为环境变量**，必须显式传进来。
+          # 少了这一行，shell 的 `set -u` 会报 "GITHUB_TOKEN: unbound variable" 直接退出。
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -uo pipefail
 
@@ -100,11 +103,18 @@ jobs:
           sleep $(( wait_minutes * 60 ))
 
           # 触发下一轮。用 GITHUB_TOKEN + workflow_dispatch（官方明确的例外路径）
-          curl -sS -X POST \
+          # 把状态码单独取出来：HTTP 204 是成功的定义，不能只看 curl 的退出码
+          http_code=$(curl -sS -o /tmp/dispatch_out.txt -w '%{http_code}' -X POST \
             -H "Accept: application/vnd.github+json" \
             -H "Authorization: Bearer ${GITHUB_TOKEN}" \
             "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/keep-alive.yml/dispatches" \
-            -d '{"ref":"master"}' \
-            -w '\nHTTP %{http_code}\n'
+            -d '{"ref":"master"}')
+
+          echo "触发结果：HTTP ${http_code}"
+          if [ "${http_code}" != "204" ]; then
+            echo "::error::触发下一轮失败（期望 204）："
+            head -c 500 /tmp/dispatch_out.txt
+            exit 1
+          fi
 
           echo "::notice::已触发下一轮保活"
