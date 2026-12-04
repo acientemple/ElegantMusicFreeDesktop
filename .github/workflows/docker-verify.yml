@@ -81,13 +81,24 @@ jobs:
                       echo "FAIL 代理白名单拦截 → ${code}（期望 403）"; fail=1
                   fi
 
-                  # 白名单内但连不上 → 502 Bad Gateway
-                  code=$(curl -s -o /dev/null -w '%{http_code}' \
+                  # 白名单内但上游连不上 → 502 或 504
+                  #
+                  # 两个码都算对，取决于上游是「拒绝连接」还是「半开不响应」：
+                  # - 502 Bad Gateway：连接被拒（ECONNREFUSED），上游没接住
+                  # - 504 Gateway Timeout：连上了但没在超时内给数据（半开）
+                  #
+                  # 不能写死 502 —— CI 容器里 gtimg.cn 可能被 DNS 解析到
+                  # 0.0.0.1（被劫持），连 0.0.0.1:1 会挂起直到超时，走的是 504 那条路。
+                  # 2026-12-04 首次跑就是因此变红的。
+                  #
+                  # 真正要守住的不变量是：**代理不会无限期挂着**，
+                  # 也就是必须在超时内返回一个明确的错误码，而不是 000（连接挂死）。
+                  code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 90 \
                       "http://127.0.0.1:8787/api/proxy?url=https%3A%2F%2Fgtimg.cn%3A1%2Fx.mp3")
-                  if [ "${code}" = "502" ]; then
-                      echo "PASS 代理上游不可达 → 502"
+                  if [ "${code}" = "502" ] || [ "${code}" = "504" ]; then
+                      echo "PASS 代理上游不可达 → ${code}（502/504 均符合预期）"
                   else
-                      echo "FAIL 代理上游不可达 → ${code}（期望 502）"; fail=1
+                      echo "FAIL 代理上游不可达 → ${code}（期望 502 或 504）"; fail=1
                   fi
 
                   # 内置插件 / 内置主题要自己播种进数据目录。
