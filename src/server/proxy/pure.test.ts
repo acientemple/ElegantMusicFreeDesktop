@@ -2,11 +2,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
     classifyProxyFailure,
+    filterProxyResponseHeaders,
     PROXY_FAILURE_MESSAGE,
     PROXY_FAILURE_STATUS,
     PROXY_FIRST_BYTE_TIMEOUT_MS,
     PROXY_TIMEOUT_MS,
     resolveProxyTimeout,
+    STRIP_RESPONSE_HEADERS,
 } from "./pure.ts";
 
 test("超时归为 gateway-timeout，状态码 504", () => {
@@ -84,4 +86,31 @@ test("非法上限退回默认值", () => {
 
 test("首字节超时小于总超时", () => {
     assert.ok(PROXY_FIRST_BYTE_TIMEOUT_MS < PROXY_TIMEOUT_MS);
+});
+
+test("响应头过滤：剥掉 set-cookie 与逐跳头", () => {
+    const filtered = filterProxyResponseHeaders({
+        "content-type": "audio/mpeg",
+        "content-length": "4096",
+        "content-range": "bytes 0-4095/15240",
+        "accept-ranges": "bytes",
+        "cache-control": "max-age=259200",
+        "set-cookie": ["Hm_Iuvt_xxx=abc; path=/"],
+        connection: "keep-alive",
+        "transfer-encoding": "chunked",
+    } as any);
+
+    assert.equal(filtered["content-type"], "audio/mpeg");
+    assert.equal(filtered["content-range"], "bytes 0-4095/15240");
+    assert.equal(filtered["accept-ranges"], "bytes");
+    assert.equal(filtered["cache-control"], "max-age=259200");
+    assert.equal(filtered["set-cookie"], undefined, "第三方 cookie 不该透传");
+    assert.equal(filtered["connection"], undefined);
+    assert.equal(filtered["transfer-encoding"], undefined);
+});
+
+test("剥离列表覆盖所有逐跳头", () => {
+    assert.ok(STRIP_RESPONSE_HEADERS.includes("set-cookie"));
+    assert.ok(STRIP_RESPONSE_HEADERS.includes("upgrade"));
+    assert.ok(STRIP_RESPONSE_HEADERS.includes("proxy-authorization"));
 });

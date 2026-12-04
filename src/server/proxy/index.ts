@@ -15,6 +15,7 @@ import https from "https";
 import net from "net";
 import {
     classifyProxyFailure,
+    filterProxyResponseHeaders,
     PROXY_FAILURE_MESSAGE,
     PROXY_FAILURE_STATUS,
     PROXY_FIRST_BYTE_TIMEOUT_MS,
@@ -239,7 +240,12 @@ export function forwardRequest(
             return;
         }
         responded = true;
-        clientRes.writeHead(targetRes.statusCode, targetRes.headers);
+        // 剥掉 set-cookie 与逐跳头：上游的第三方统计 cookie 不该写进我们的域，
+        // 逐跳头转发给客户端也没有意义（见 pure.ts 的说明）
+        clientRes.writeHead(
+            targetRes.statusCode,
+            filterProxyResponseHeaders(targetRes.headers),
+        );
         targetRes.pipe(clientRes, { end: true });
 
         // 上游中途断开时 pipe 不会把错误传给客户端响应，

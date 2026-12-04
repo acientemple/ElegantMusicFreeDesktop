@@ -1,5 +1,7 @@
+import type * as http from "node:http";
+
 /**
- * 音源代理的纯逻辑：超时参数、错误分类。
+ * 音源代理的纯逻辑：超时参数、错误分类、响应头过滤。
  *
  * 与网络无关的部分全在这儿，方便单测 —— node:test 能直接加载，
  * 不用起 HTTP 服务。
@@ -23,6 +25,52 @@ export const PROXY_TIMEOUT_MS = 15000;
 
 /** 首字节超时（毫秒）：连上之后多久拿不到响应头就放弃 */
 export const PROXY_FIRST_BYTE_TIMEOUT_MS = 10000;
+
+/**
+ * 转发响应时必须剥掉的 header。
+ *
+ * `set-cookie` 尤其重要：实测发现上游（如 kuwo.cn）会把第三方统计 cookie
+ * （`Hm_Iuvt_...`）透传到我们的域名下。它：
+ * - 对播放毫无功能价值
+ * - 让响应头变大（每个音频分段都带一遍）
+ * - 在浏览器里写入一个属于别人域名的 cookie，属于不必要的隐私暴露
+ *
+ * 逐跳头（hop-by-hop）也不该透传 —— 它们只对当前连接有效，
+ * 转发给客户端后语义错误，Node 也可能据此做出错误行为。
+ */
+export const STRIP_RESPONSE_HEADERS = [
+    "set-cookie",
+    "connection",
+    "keep-alive",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "te",
+    "trailer",
+    "transfer-encoding",
+    "upgrade",
+] as const;
+
+/**
+ * 过滤上游响应头，去掉逐跳头与 set-cookie。
+ *
+ * 保留 content-length / content-range / cache-control / accept-ranges
+ * 等流式播放必需的头。
+ */
+export function filterProxyResponseHeaders(
+    headers: http.IncomingHttpHeaders,
+): http.OutgoingHttpHeaders {
+    const result: http.OutgoingHttpHeaders = {};
+    for (const [key, value] of Object.entries(headers)) {
+        if (value === undefined) {
+            continue;
+        }
+        if (STRIP_RESPONSE_HEADERS.includes(key.toLowerCase() as any)) {
+            continue;
+        }
+        result[key] = value;
+    }
+    return result;
+}
 
 /**
  * 代理失败的两种语义。
