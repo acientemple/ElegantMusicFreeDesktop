@@ -42,6 +42,7 @@ on:
 permissions:
   contents: read
   issues: write # 连续失败时开 issue 告警
+  actions: write # 触发下一轮自调度需要
 
 concurrency:
   # 保活任务必须串行：上一轮还没跑完就不要叠加下一轮
@@ -52,8 +53,9 @@ jobs:
   ping:
     name: 保活探测
     runs-on: ubuntu-latest
-    # 给冷启动留足时间：机器被停后第一次请求要等它起来
-    timeout-minutes: 5
+    # 必须 ≥ 等待周期（默认 10 分钟）+ 探测开销。
+    # 之前是 5 分钟，自调度步骤会在 sleep 途中被杀掉 —— 链路就断了。
+    timeout-minutes: 20
     steps:
       - name: 探测服务并记录冷启动情况
         id: probe
@@ -169,3 +171,69 @@ jobs:
               });
               core.info(`已创建告警 issue #${issue.data.number}`);
             }
+
+      # ── 自调度：触发下一轮 ──────────────────────────────────
+      #
+      # 为什么要自己调自己：
+      #
+      # 原先的方案是「A(保活) → workflow_run → B(chain) → dispatch → A」，
+      # 但实测发现**这条链只能走一层**：B 用 GITHUB_TOKEN 触发 A 之后，
+      # A 的完成事件**不再触发下游 workflow_run**（GitHub 的防递归保护）。
+      # 结果是 12:48 那轮之后链路就断了。
+      #
+      # 改成工作流自己调自己就没有这个问题 ——
+      # dispatch 是官方明确的「GITHUB_TOKEN 可触发」例外路径，
+      # 不依赖 workflow_run 的任何链式行为。
+      #
+      # 为什么不用 schedule：GitHub 的 schedule 调度器对首次添加的定时工作流
+      # 有很长的索引延迟（实测推送后 3.5+ 小时仍未触发过一次），
+      # 期间既不触发也不报错，不能把保活押在它上面。
+      - name: 等待后触发下一轮保活（自调度）
+        env:
+          # GITHUB_TOKEN **不会自动成为环境变量**，必须显式注入。
+          # 少了这行，shell 的 set -u 会报 "GITHUB_TOKEN: unbound variable"，
+          # 而且是等完整个等待周期才炸 —— 白等一轮。
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # 等待分钟数，可用仓库变量覆盖
+          WAIT_MINUTES: ${{ vars.KEEP_ALIVE_CHAIN_WAIT_MINUTES || '10' }}
+          # 这一轮探测是否成功
+          PROBE_FAILED: ${{ steps.probe.outputs.failed }}
+        run: |
+          set -uo pipefail
+
+          # 探测失败就不续期：故障时无限重试只会刷屏
+          if [ "${PROBE_FAILED}" = "true" ]; then
+            echo "::warning::本轮探测失败，不触发下一轮"
+            exit 0
+          fi
+
+          wait_minutes="${WAIT_MINUTES}"
+          case "${wait_minutes}" in
+            ''|*[!0-9]*) echo "::warning::等待分钟数非法（${wait_minutes}），用默认 10"; wait_minutes=10 ;;
+          esac
+
+          # 必须小于 Render 的 15 分钟休眠阈值，否则实例还是会被停掉
+          if [ "${wait_minutes}" -ge 15 ]; then
+            echo "::warning::等待 ${wait_minutes} 分钟 ≥ Render 阈值 15 分钟，会被停掉；改用 14"
+            wait_minutes=14
+          fi
+
+          echo "等待 ${wait_minutes} 分钟后触发下一轮保活"
+          sleep $(( wait_minutes * 60 ))
+
+          # 触发下一轮。用 GITHUB_TOKEN + workflow_dispatch（官方明确的例外路径）。
+          # 成功定义是 HTTP 204，不是 200。
+          http_code=$(curl -sS -o /tmp/dispatch_out.txt -w '%{http_code}' -X POST \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/keep-alive.yml/dispatches" \
+            -d '{"ref":"master"}')
+
+          echo "触发结果：HTTP ${http_code}"
+          if [ "${http_code}" != "204" ]; then
+            echo "::error::触发下一轮失败（期望 204）："
+            head -c 500 /tmp/dispatch_out.txt
+            exit 1
+          fi
+
+          echo "::notice::已触发下一轮保活"
