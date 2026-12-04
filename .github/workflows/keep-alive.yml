@@ -28,6 +28,16 @@ on:
     # 延迟概率最高。分钟数取 3/13/23/33/43/53 分散开。
     - cron: "3,13,23,33,43,53 * * * *"
   workflow_dispatch: # 手动触发，方便立刻验证一次
+  repository_dispatch:
+    # 外部调度器兜底：cron-job.org / UptimeRobot 之类可以调
+    # POST /repos/{owner}/{repo}/dispatches 触发（event_type: keep-alive）。
+    #
+    # 为什么要留这条：GitHub 的 schedule 事件对**首次添加**的定时工作流
+    # 有很长的调度器索引延迟（实测新工作流推送后 80 分钟仍未触发），
+    # 而且高峰期还会延迟甚至丢弃 —— 不能把保活只押在它上面。
+    #
+    # 外部调度器用的是 HTTP 请求，不受 GitHub 调度器状态影响，更可靠。
+    types: [keep-alive]
 
 permissions:
   contents: read
