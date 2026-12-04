@@ -18,25 +18,22 @@ name: 保活 Web 服务
 #
 # 频率设计：
 # - Render 阈值 15 分钟 → 理论上 14 分钟打一次就够
-# - 但 GitHub 的 schedule 事件在高峰期会**延迟甚至丢弃**（官方文档明确说了），
-#   所以取 10 分钟，留出足够余量
-# - Actions 定时任务最短 5 分钟一次，10 分钟完全在允许范围内
+# - 本工作流**自调度**：干完活等 10 分钟，再用 GITHUB_TOKEN 触发自己
+#   （等待时长由仓库变量 KEEP_ALIVE_CHAIN_WAIT_MINUTES 控制，代码强制 < 15）
+#
+# 为什么不用 schedule 触发器：
+# GitHub 的 schedule 调度器对**首次添加**的定时工作流有很长的索引延迟 ——
+# 实测推送后 3.5 小时仍未触发过一次，历史 schedule 事件数为 0，
+# 期间既不触发也不报错。保活不能押在它上面，故已移除该触发器。
 
 on:
-  schedule:
-    # 每 10 分钟一次（UTC）。避开整点 —— 整点是 GitHub Actions 的高峰期，
-    # 延迟概率最高。分钟数取 3/13/23/33/43/53 分散开。
-    - cron: "3,13,23,33,43,53 * * * *"
   workflow_dispatch: # 手动触发，方便立刻验证一次
   repository_dispatch:
     # 外部调度器兜底：cron-job.org / UptimeRobot 之类可以调
     # POST /repos/{owner}/{repo}/dispatches 触发（event_type: keep-alive）。
     #
-    # 为什么要留这条：GitHub 的 schedule 事件对**首次添加**的定时工作流
-    # 有很长的调度器索引延迟（实测新工作流推送后 80 分钟仍未触发），
-    # 而且高峰期还会延迟甚至丢弃 —— 不能把保活只押在它上面。
-    #
-    # 外部调度器用的是 HTTP 请求，不受 GitHub 调度器状态影响，更可靠。
+    # 这条链路用 HTTP 请求，不受 GitHub 调度器状态影响，比 schedule 可预测。
+    # 自调度已经能保证保活，这条是可选的第二重保险 —— 配不配都不影响。
     types: [keep-alive]
 
 permissions:

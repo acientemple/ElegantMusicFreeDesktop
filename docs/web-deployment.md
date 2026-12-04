@@ -431,50 +431,53 @@ Render 免费层 15 分钟无流量即休眠，**无法通过 Blueprint 关闭**
 
 ### 保活是怎么配的
 
-保活由**两个工作流**组成，形成闭环：
+保活由**单个工作流**（`keep-alive.yml`）自调度完成：
 
 ```
-keep-alive.yml  ──workflow_run──▶  keep-alive-chain.yml
-      ▲                                  │
-      └──────workflow_dispatch───────────┘
-              （等待 10 分钟后触发下一轮）
+keep-alive.yml ──探测 /api/health──> 失败则开 issue 告警
+      │
+      └─ 等待 10 分钟 ──workflow_dispatch(GITHUB_TOKEN)──> 回到自己
 ```
-
-| 文件 | 作用 |
-| --- | --- |
-| `keep-alive.yml` | 真正干活的：探测 `/api/health`，失败开 issue 告警 |
-| `keep-alive-chain.yml` | 自续期：等 10 分钟，再用 `GITHUB_TOKEN` 触发下一轮保活 |
 
 `keep-alive.yml` 的触发器：
 
 | 触发器 | 状态 | 说明 |
 | --- | --- | --- |
-| `workflow_run`（由 chain 触发） | **已验证可用，是当前实际生效的链路** | 见下方「自续期机制」 |
-| `schedule`（cron） | 已配置，**实测至今未触发过一次** | 见下方「schedule 不触发的实测」。一旦生效就是最省事的方案 |
-| `repository_dispatch` | 已验证可用 | 由外部调度器用 HTTP 请求触发，可作第二重保险 |
-| `workflow_dispatch` | 已验证可用 | 手动触发，用于排查 |
+| `workflow_dispatch` | **当前实际生效的链路** | 由工作流自调度触发（见下方「自调度机制」），也支持手动触发 |
+| `repository_dispatch` | 已验证可用 | 由外部调度器用 HTTP 请求触发，可作可选的第二重保险 |
 
-### 自续期机制
+> **`schedule` 触发器已于 2026-12-04 移除。** 它配了 3.5 小时仍未触发过一次
+> （该仓库历史 schedule 事件数为 0），而自调度链路已验证可靠，
+> 留着只会在它某天突然生效时造成两条链路并行、多耗 Actions 分钟数。
 
-`keep-alive-chain.yml` 被 `workflow_run`（保活工作流跑完）触发，然后：
+### 自调度机制
+
+工作流干完活后：
 
 1. 等待 10 分钟（Render 休眠阈值 15 分钟，留 5 分钟余量）
-2. 用 `GITHUB_TOKEN` 触发 `keep-alive.yml` 的 `workflow_dispatch`
-3. 结束 —— 而 `keep-alive.yml` 跑完又会通过 `workflow_run` 触发 chain
+2. 用 `GITHUB_TOKEN` 触发自己的 `workflow_dispatch`
+3. 结束 —— 下一轮跑完又重复这个过程
 
 **为什么 GITHUB_TOKEN 能触发**：GitHub 官方文档明确，
 `workflow_dispatch` 与 `repository_dispatch` 是 GITHUB_TOKEN 触发工作流的**例外**
 （"With the exception of `workflow_dispatch` and `repository_dispatch`,
-other `GITHUB_TOKEN`-triggered events do not create workflow runs at all"）；
-而 `workflow_run` 触发的工作流 "able to access secrets and write tokens"。
+other `GITHUB_TOKEN`-triggered events do not create workflow runs at all"）。
 
-**两个必须记住的坑**：
+**为什么不用 `workflow_run` 链**：最初的设计是
+「保活 → `workflow_run` → chain → dispatch → 保活」，
+但实测发现**这条链只能走一层** —— chain 用 GITHUB_TOKEN 触发保活后，
+保活的完成事件**不再触发下游 `workflow_run`**（GitHub 的防递归保护），
+结果是链路只跑了一轮就断。工作流自己调自己就没有这个问题。
+
+**三个必须记住的坑**：
 
 - `GITHUB_TOKEN` **不会自动成为环境变量**，必须在 `env` 里显式注入
   `GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}`。少了这行，shell 的 `set -u`
   会报 `GITHUB_TOKEN: unbound variable` —— 而且是**等完 10 分钟后才炸**，白等一轮。
 - `workflow_dispatch` 成功的定义是 **HTTP 204**，不是 200。要单独取状态码判断，
   触发失败时 `exit 1` 让运行标红，不能静默通过。
+- job 的 `timeout-minutes` 必须 **≥ 等待周期**。之前设成 5 分钟，
+  会在 10 分钟的 `sleep` 途中被 GitHub 杀掉 —— 链路静默断掉且不报错。现为 20。
 
 等待分钟数可用仓库变量 `KEEP_ALIVE_CHAIN_WAIT_MINUTES` 调整（默认 10）。
 代码会强制小于 15 —— 等于或超过 Render 阈值，实例还是会被停掉。
@@ -483,15 +486,15 @@ other `GITHUB_TOKEN`-triggered events do not create workflow runs at all"）；
 
 | 项 | 取值 | 为什么 |
 | --- | --- | --- |
-| 触发频率 | `3,13,23,33,43,53 * * * *`（每 10 分钟，UTC） | Render 阈值 15 分钟，取 10 分钟留余量；**避开整点**是因为整点是 GitHub Actions 高峰期，延迟概率最高 |
+| 探测间隔 | 10 分钟（`KEEP_ALIVE_CHAIN_WAIT_MINUTES`） | Render 阈值 15 分钟，取 10 分钟留余量 |
 | 探测路径 | `/api/health` | 线上现在就有；`/api/ready` 要等新版本部署上去才能用 |
 | 超时 | `--max-time 90 --retry 2` | 冷启动最长可能 1 分钟左右，别设太短 |
 | 并发 | `group: keep-alive-render`，`cancel-in-progress: false` | 保活必须串行，上一轮没跑完不要叠加 |
 | 告警 | 失败时开 GitHub issue（同名 issue 只追加评论，不刷屏） | 仓库公开，`issues: write` 权限即可，不需要额外密钥 |
 
-### schedule 不触发的实测（2026-12-04）
+### schedule 不触发的实测（2026-12-04，已据此移除该触发器）
 
-工作流推送后 **2 小时仍未触发过一次 schedule 事件**：
+工作流推送后 **3.5 小时仍未触发过一次 schedule 事件**：
 
 - 该仓库历史上 schedule 事件数始终为 **0**（首次使用该机制）
 - 手动触发（`workflow_dispatch`）**每次都成功**，工作流本身没问题
@@ -502,7 +505,7 @@ other `GITHUB_TOKEN`-triggered events do not create workflow runs at all"）；
 结论：**GitHub 的 schedule 调度器对首次添加的定时工作流有很长的索引延迟**，
 期间既不触发也不报错。所以保活不能只押在这条链路上。
 
-**兜底已经落地**：`keep-alive-chain.yml` 自续期链路（见上方「自续期机制」）
+**兜底已经落地**：`keep-alive.yml` 的自调度链路（见上方「自调度机制」）
 已实测跑通闭环，**不依赖 schedule 调度器**。
 
 如果还想再加一重保险，可以配一个 `repository_dispatch` 触发的外部调度器。
@@ -532,7 +535,7 @@ curl -X POST \
 - **Render 每 workspace 每月 750 个免费实例小时**。一个服务 24/7 常驻约需
   720~744 小时（31 天 × 24 小时 = 744），刚好卡在额度内。
   **只能保一个服务** —— 再加一个常驻实例就会超额，超额后当月所有免费服务全停。
-- **自续期链路每轮要跑 10 分钟的 `sleep`，会消耗 Actions 分钟数**。
+- **自调度链路每轮要跑 10 分钟的 `sleep`，会消耗 Actions 分钟数**。
   公开仓库免费，但配额仍会占用。觉得过快就把
   `KEEP_ALIVE_CHAIN_WAIT_MINUTES` 调大（上限 14，再大实例会被停掉）。
 - **GitHub Actions 服务端故障时保活也会断**。这是唯一的残余风险，
@@ -540,10 +543,6 @@ curl -X POST \
 - **仓库长时间无活动时，GitHub 可能节流甚至暂停自调度器**。
   公共仓库 60 天无活动会自动禁用定时工作流；这个仓库有日常提交，一般不会触发，
   但如果长期不动，记得去 Settings → Actions 里确认工作流还是启用状态。
-- **`schedule` 触发器目前是「配了但没生效」**。它不影响保活（自续期链路已兜住），
-  但如果哪天它突然开始触发，会出现**两条链路并行**——两者的 `concurrency` 组不同，
-  可能同时跑。功能上无害（探测是幂等的），但会多耗 Actions 分钟数。
-  确认 schedule 生效后可以把 `keep-alive.yml` 的 `schedule` 段删掉，只留自续期。
 
 
 ### 应用侧已经做的加固（2026-12-04）
