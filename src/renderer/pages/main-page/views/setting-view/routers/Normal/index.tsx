@@ -6,6 +6,7 @@ import WebServerSettingItem from "../../components/WebServerSettingItem";
 
 import "./index.scss";
 import { changeLang, getLangList } from "@/shared/i18n/renderer";
+import { applyWindowTitle } from "@renderer/core/window-title";
 import { toast } from "react-toastify";
 import { useTranslation } from "react-i18next";
 import { getGlobalContext } from "@/shared/global-context/renderer";
@@ -86,7 +87,10 @@ export default function Normal() {
                     const success = await changeLang(lang);
                     if (!success) {
                         toast.warning(t("settings.normal.toast_switch_language_fail"));
+                        return;
                     }
+                    // 换语言后窗口标题里的品牌名也要跟着变
+                    applyWindowTitle("main");
                 }}
                 options={allLangs}
             ></ListBoxSettingItem>

@@ -1,4 +1,4 @@
-; MusicFree 离线安装器（完整包）
+; BaiduDock（古楼亭）离线安装器（完整包）
 ; 与 build-online-installer.iss 共用同一个 AppId，两种包可以互相覆盖升级。
 ;
 ; 与在线安装器的分工：
@@ -9,11 +9,15 @@
 ; 编译：ISCC build-offline-installer.iss
 ; 前置：先跑 npm run package，产物在 ../../out/MusicFree-win32-x64
 
-#define MyAppName "MusicFree"
+; 显示名用新品牌
+#define MyAppName "BaiduDock"
 #define MyAppVersion "1.0.0-beta.7"
 #define MyAppPublisher "acientemple"
 #define MyAppURL "https://github.com/baidudock/ElegantMusicFreeDesktop"
+; exe 名保持 MusicFree：更新器资产命名与覆盖安装都依赖它
 #define MyAppExeName "MusicFree.exe"
+; 安装目录保持旧值：改名会让新装落到别处，与既有安装版并存
+#define MyAppInstallDir "MusicFree"
 
 [Setup]
 ; 与在线安装器同一个 AppId：升级链不断，两种包可以互相覆盖。
@@ -25,7 +29,7 @@ AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}
 AppUpdatesURL={#MyAppURL}
-DefaultDirName={autopf}\{#MyAppName}
+DefaultDirName={autopf}\{#MyAppInstallDir}
 DisableProgramGroupPage=yes
 PrivilegesRequiredOverridesAllowed=dialog
 ArchitecturesAllowed=x64compatible
@@ -43,8 +47,8 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "chinesesimplified"; MessagesFile: "languages\ChineseSimplified.isl"
 
 [CustomMessages]
-english.LaunchApp=&Launch MusicFree
-chinesesimplified.LaunchApp=启动 MusicFree(&L)
+english.LaunchApp=&Launch BaiduDock
+chinesesimplified.LaunchApp=启动 BaiduDock(&L)
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked

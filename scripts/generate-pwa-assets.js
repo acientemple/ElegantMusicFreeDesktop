@@ -35,8 +35,8 @@ function copyFile(from, to) {
 /** Web App Manifest */
 function writeManifest() {
     const manifest = {
-        name: "MusicFree",
-        short_name: "MusicFree",
+        name: "BaiduDock（古楼亭）",
+        short_name: "BaiduDock",
         description: "插件化的音乐播放器",
         lang: "zh-CN",
         dir: "ltr",

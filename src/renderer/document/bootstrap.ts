@@ -19,6 +19,7 @@ import { startVisualizationService } from "@renderer/core/visualization";
 import { pushLibraryToWebServer } from "@renderer/core/web-sync";
 import { setupWebRelay } from "@renderer/core/web-relay";
 import { setupCommandAndEvents } from "./commands";
+import { applyWindowTitle } from "@renderer/core/window-title";
 
 setAutoFreeze(false);
 
@@ -35,6 +36,7 @@ export default async function () {
         setupMusicDuration(),
     ]);
     await setupI18n();
+    applyWindowTitle("main");
     shortCut.setup();
     dropHandler();
     clearDefaultBehavior();

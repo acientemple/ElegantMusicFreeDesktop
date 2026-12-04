@@ -1,5 +1,5 @@
 /**
- * MusicFree Web 的 Service Worker。
+ * BaiduDock（古楼亭）Web 的 Service Worker。
  *
  * 目标只有一个：**离线时还能打开应用壳**，并且别把旧版本缓存住。
  *

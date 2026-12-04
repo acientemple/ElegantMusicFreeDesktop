@@ -105,7 +105,7 @@ export default function MySheets() {
             properties: ["showOverwriteConfirmation", "createDirectory"],
             filters: [
                 {
-                    name: "MusicFree",
+                    name: "BaiduDock",
                     extensions: ["json"],
                 },
             ],
@@ -182,7 +182,7 @@ export default function MySheets() {
             properties: ["openFile"],
             filters: [
                 {
-                    name: "MusicFree",
+                    name: "BaiduDock",
                     extensions: ["json"],
                 },
             ],

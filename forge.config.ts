@@ -12,11 +12,13 @@ const config: ForgeConfig = {
   packagerConfig: {
     appBundleId: "fun.upup.musicfree",
     icon: path.resolve(__dirname, "res/logo"),
+    // exe 名保持 MusicFree：更新器资产命名与覆盖安装都依赖它
     executableName: "MusicFree",
     extraResource: [path.resolve(__dirname, "res")],
     protocols: [
       {
-        name: "MusicFree",
+        // 显示名用新品牌，scheme 保持 musicfree 不变（外部链接依赖）
+        name: "BaiduDock",
         schemes: ["musicfree"],
       },
     ],

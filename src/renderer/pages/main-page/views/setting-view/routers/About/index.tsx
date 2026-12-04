@@ -36,6 +36,11 @@ export default function About() {
                     GitHub@古楼亭(BaiduDock)
                 </A>
             </div>
+
+            <div className="setting-row about-version">
+                {t("common.app_name")}
+            </div>
+
             <div className="setting-row about-version">
                 {t("settings.about.repository")}{" "}
                 <A href="https://github.com/baidudock/ElegantMusicFreeDesktop">

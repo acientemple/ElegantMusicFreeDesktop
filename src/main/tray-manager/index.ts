@@ -3,6 +3,7 @@ import { t } from "@shared/i18n/main";
 import { IWindowManager } from "@/types/main/window-manager";
 import getResourcePath from "@/common/get-resource-path";
 import { PlayerState, RepeatMode, ResourceName } from "@/common/constant";
+import { brandNameZh } from "@/common/brand";
 import AppConfig from "@shared/app-config/main";
 import windowManager from "@main/window-manager";
 import { IAppConfig } from "@/types/app-config";
@@ -146,7 +147,7 @@ class TrayManager {
                 }`,
             );
         } else {
-            tray.setToolTip("MusicFree");
+            tray.setToolTip(brandNameZh);
         }
         if (musicItem) {
             const fullName = `${musicItem.title ?? t("media.unknown_title")}${musicItem.artist ? ` - ${musicItem.artist}` : ""
