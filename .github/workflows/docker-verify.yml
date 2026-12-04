@@ -58,6 +58,7 @@ jobs:
                   }
 
                   check 健康检查 /api/health application/json
+                  check 就绪探针 /api/ready application/json
                   check SPA首页 / text/html
                   check PWA清单 /manifest.json application/json
                   check ServiceWorker /sw.js javascript
@@ -65,6 +66,29 @@ jobs:
                   check 语言包 /lang/zh-CN.json application/json
                   check 主题列表 /api/theme/list application/json
                   check 插件列表 /api/plugins application/json
+
+                  # 代理的错误语义（2026-12-04 加固）。
+                  # 这几条测的是「应用返回的 502/503/504」，
+                  # 与网关返回的 502（源站不可达）是两回事 ——
+                  # 分不清的话排查会一直绕圈。
+                  #
+                  # 白名单外的域名 → 403
+                  code=$(curl -s -o /dev/null -w '%{http_code}' \
+                      "http://127.0.0.1:8787/api/proxy?url=https%3A%2F%2Fexample.com%2Fx")
+                  if [ "${code}" = "403" ]; then
+                      echo "PASS 代理白名单拦截 → 403"
+                  else
+                      echo "FAIL 代理白名单拦截 → ${code}（期望 403）"; fail=1
+                  fi
+
+                  # 白名单内但连不上 → 502 Bad Gateway
+                  code=$(curl -s -o /dev/null -w '%{http_code}' \
+                      "http://127.0.0.1:8787/api/proxy?url=https%3A%2F%2Fgtimg.cn%3A1%2Fx.mp3")
+                  if [ "${code}" = "502" ]; then
+                      echo "PASS 代理上游不可达 → 502"
+                  else
+                      echo "FAIL 代理上游不可达 → ${code}（期望 502）"; fail=1
+                  fi
 
                   # 内置插件 / 内置主题要自己播种进数据目录。
                   # 期望值从仓库里数出来，不写死数字 ——

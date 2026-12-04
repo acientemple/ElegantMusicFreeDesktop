@@ -388,7 +388,10 @@ Blink 会把表格的额外高度算到 tfoot 上，**WebKit 不会** ——
 | 搜索不到歌 | 插件没装上 —— 看服务端日志「插件加载完成：N 个」，N 是 0 就是没插件 |
 | 播放 403 | 音源域名不在 `MUSICFREE_PROXY_ALLOWLIST` 里 |
 | 播放没声音 | iOS 上要看是不是被自动播放策略拦了 —— 点一下播放按钮再试 |
-| **代理一律返回 500** | 转发时 Host/SNI 用错。Host 必须是**目标域名**：用本站域名会让 Node 拿它比对上游证书 altnames，直接 `ERR_TLS_CERT_ALTNAME_INVALID`。见 `src/server/proxy.ts` 的 `buildForwardOptions` |
+| **代理一律返回 502** | 上游没接住（连接被拒 / DNS 失败 / TLS 失败）。若响应头有 `X-MusicFree-Proxy-Error: bad-gateway`，说明是**上游音源**的问题，换条源即可；若日志里是 `Error forwarding request` 且 Host/SNI 用错（用本站域名会让 Node 拿它比对上游证书 altnames，直接 `ERR_TLS_CERT_ALTNAME_INVALID`），见 `src/server/proxy/index.ts` 的 `buildForwardOptions` |
+| **代理返回 504** | 上游接住了但没在时间内给数据（半开连接）。响应头 `X-MusicFree-Proxy-Error: gateway-timeout`，日志是 `[proxy] gateway-timeout: upstream first byte timeout`。这是**上游 CDN 慢或卡住**，重试通常能好 |
+| **整个站点 502（连首页都打不开）** | 不是应用返回的 —— 应用自己的错误只会是 500/502/503/504。检查响应头：没有 `x-render-origin-server` 就是 Cloudflare 层；有则是 Render 网关层，通常是**免费层冷启动**（实例未就绪）或实例被 OOM 重启。见下节「502 排查」 |
+| **服务刚启动时接口返回 503 `service starting`** | 端口已经监听，但插件加载 / 歌单库读取还没完成。**这是预期行为**（旧版本这段时间是直接连接被拒 → 502）。等几秒重试即可；`/api/health` 与 `/api/ready` 在就绪前都返回 503 |
 | **需要 Referer 的音源放不出** | 插件给的 `referer` 被当成浏览器的 referer 一起过滤掉了。浏览器的头和插件的头要分层处理：浏览器那层过滤，插件那层原样保留 |
 | 歌单莫名消失 | Render 免费层 `/data` 是临时的，重新部署后会被清空 —— **会自动补回来**（桌面版或网页版补推）；若桌面版与手机都离线，等任意一端上线即可 |
 | **Safari 上大歌单行距错乱 / 只剩前几十首** | 虚拟列表撑高方式与 WebKit 不兼容（空 `<tfoot>` 不会被算进表格高度）。已改成块级占位元素；若仍复现，确认线上包是最新的（看 `web-dist/index.html` 里的 `index.<hash>.js`） |
@@ -396,3 +399,75 @@ Blink 会把表格的额外高度算到 tfoot 上，**WebKit 不会** ——
 | 手机上右键菜单弹不出来 | 触屏要用**长按**（0.5 秒），不是右键；同时 iOS 的系统长按菜单已被 `-webkit-touch-callout: none` 关掉。歌词区也要长按（桌面版的右键菜单在手机上等价于长按） |
 | iPhone 上没有「添加到主屏幕」 | 用的是 Chrome 不是 Safari |
 | 界面文案显示成 `web.mobile_tab.search` | Service Worker 缓存了旧语言包 —— 见 `src/web/public/sw.js` |
+
+## 502 排查（2026-12-04）
+
+### 先分清「谁返回的 502」
+
+```bash
+curl -s -D - -o /dev/null https://musicfree-web.onrender.com/api/health
+```
+
+| 响应头特征 | 含义 | 根因方向 |
+| --- | --- | --- |
+| 有 `x-render-origin-server: Render` + `CF-RAY` | 应用**有响应**，502 是网关在上游失败时生成的 | 上游音源或实例负载 |
+| 只有 `Server: cloudflare`，无 `x-render-origin-server` | 源站完全不可达 | 实例挂了 / 被 OOM 重启 / 冷启动 |
+| `Content-Type: application/json` 且体是 `{"error":"Bad Gateway"}` | **本服务返回的** 502 | 上游音源不可达 |
+| `X-MusicFree-Proxy-Error: bad-gateway` | 同上，且是代理转发失败 | 上游没接住（连接被拒 / DNS / TLS） |
+| `X-MusicFree-Proxy-Error: gateway-timeout` | 代理转发超时 | 上游半开或极慢，重试可好 |
+
+### 冷启动是免费层 502 的头号原因
+
+实测：首次请求 **13.7s**，唤醒后 **1.4s**。
+
+Render 免费层 15 分钟无流量即休眠，**无法通过 Blueprint 关闭**。三个解法：
+
+1. **换付费实例**（推荐）：`render.yaml` 里 `plan: starter`。付费实例默认不休眠，
+   顺便把 `disk` 打开 —— `/data` 跨部署保留，服务端歌单库不用再靠补推。
+2. **改用 Fly.io**：`fly.toml` 已设 `min_machines_running = 1`，机器常驻，冷启动问题消失。
+3. **外部保活**（当前采用）：仓库里的 `.github/workflows/keep-alive.yml`，
+   每 10 分钟打一次 `/api/health`。仓库公开 → GitHub Actions 免费；
+   配置全在仓库里，可复现、可审阅；探测失败自动开 issue 告警。
+
+### 保活是怎么配的
+
+`.github/workflows/keep-alive.yml`：
+
+| 项 | 取值 | 为什么 |
+| --- | --- | --- |
+| 触发频率 | `3,13,23,33,43,53 * * * *`（每 10 分钟，UTC） | Render 阈值 15 分钟，取 10 分钟留余量；**避开整点**是因为整点是 GitHub Actions 高峰期，延迟概率最高 |
+| 探测路径 | `/api/health` | 线上现在就有；`/api/ready` 要等新版本部署上去才能用 |
+| 超时 | `--max-time 90 --retry 2` | 冷启动最长可能 1 分钟左右，别设太短 |
+| 并发 | `group: keep-alive-render`，`cancel-in-progress: false` | 保活必须串行，上一轮没跑完不要叠加 |
+| 告警 | 失败时开 GitHub issue（同名 issue 只追加评论，不刷屏） | 仓库公开，`issues: write` 权限即可，不需要额外密钥 |
+
+**为什么不用其他方案**：
+
+| 方案 | 为什么不用 |
+| --- | --- |
+| Render Cron Job | **没有免费实例类型**，每个 cron 服务最低 $1/月，按秒计费反而更贵 |
+| UptimeRobot / cron-job.org | 要注册第三方账号，密钥不在仓库里，配置不可复现、不可 code review |
+| 应用内部 `setInterval` | **完全无效** —— 机器被停掉时进程一起没了，定时器跟着死，醒不过来 |
+
+### 保活的已知限制
+
+- **Render 每 workspace 每月 750 个免费实例小时**。一个服务 24/7 常驻约需
+  720~744 小时（31 天 × 24 小时 = 744），刚好卡在额度内。
+  **只能保一个服务** —— 再加一个常驻实例就会超额，超额后当月所有免费服务全停。
+- **GitHub Actions 的 schedule 事件在高峰期可能延迟甚至被丢弃**（官方文档明确说明）。
+  所以频率不能设成刚好 14 分钟 —— 一次丢失就可能撞上 15 分钟阈值。
+- **公共仓库 60 天无活动会自动禁用定时工作流**。这个仓库有日常提交，一般不会触发；
+  但如果长期不动，记得去 Settings → Actions 里确认工作流还是启用状态。
+- **GitHub Actions 服务端故障时保活也会断**。这是唯一的残余风险，
+  真要 100% 可用还是得换付费实例。
+
+
+### 应用侧已经做的加固（2026-12-04）
+
+- **端口先监听、初始化后置位**：以前是「初始化完成才 listen」，
+  插件加载期间端口没开，进来的请求直接连接被拒 → 网关 502。
+  现在未就绪时返回 `503 service starting`，不再是 502。
+- **代理转发双段超时**（`src/server/proxy/pure.ts`）：
+  建连 15s + 首字节 10s。上游挂死时按时返回 **504**，不再无限悬挂占住连接。
+- **Node 服务器超时**：`requestTimeout` 60s、`headersTimeout` 65s、
+  `keepAliveTimeout` 10s、`maxConnections` 512 —— 防止慢请求把连接耗尽。

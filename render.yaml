@@ -11,12 +11,40 @@
 #   桌面版开着就由桌面版补推（overwrite），只有手机在用就由网页版补推（merge）。
 #   真正的数据在桌面版和浏览器的 IndexedDB 里，部署不会让它们丢。
 #   想让服务端自己就存得住，用付费实例 + 下面的 disk（代码一行都不用改）。
+#
+# ## 关于 502（2026-12-04 排查结论）
+#
+# 免费层的休眠**无法通过 Blueprint 关闭** —— 平台行为，不是配置项。
+# 冷启动期间网关等不到源站就绪，用户拿到的是 **502**（实测首次请求 13.7s）。
+#
+# 消除 502 的三个办法，按性价比排：
+#
+# 1. **换付费实例**（推荐）：`plan: starter`（或更高）。
+#    免费层没有「保持常驻」的选项，付费实例默认就不休眠。
+#    同时把下面注释掉的 disk 打开，/data 跨部署保留，
+#    服务端那份歌单库不用再靠补推 —— 省掉一整套补推逻辑的隐患。
+#
+# 2. **改用 Fly.io**：`fly.toml` 里已把 `min_machines_running` 改成 1，
+#    机器常驻，冷启动问题直接消失。
+#
+# 3. **外部保活**（当前采用）：仓库里的 `.github/workflows/keep-alive.yml`
+#    每 10 分钟打一次 `/api/health`，让实例永远不进入休眠。
+#    仓库公开 → GitHub Actions 免费；配置全在仓库里，可复现、可审阅。
+#    探测失败会开 GitHub issue 告警。
+#    注意：Render 每 workspace 每月只给 750 个免费实例小时，
+#    一个服务 24/7 常驻约需 720~744 小时 —— 刚好卡在额度内，
+#    所以**只能保一个服务**，且不要再加第二个常驻实例。
+#
+# 另外，代理转发已经加了硬超时与 502/504 语义区分（见 src/server/proxy/pure.ts），
+# 上游挂死不会再把请求无限期吊在容器里。
 services:
     - type: web
       name: musicfree-web
       runtime: docker
       dockerfilePath: ./Dockerfile
       dockerContext: .
+      # 免费层：15 分钟无流量即休眠，冷启动期会 502。
+      # 要彻底消除 502，改成 starter（付费实例默认不休眠）。
       plan: free
       # 离国内最近的一个区域（Render 共 5 个：oregon/ohio/virginia/frankfurt/singapore）。
       # 区域在服务创建后不能改，选错了只能重建。

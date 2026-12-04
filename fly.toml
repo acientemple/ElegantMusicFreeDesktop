@@ -36,10 +36,20 @@ primary_region = "hkg"
 [http_service]
     internal_port = 8080
     force_https = true
-    # 没人访问就停机器（省钱），下次访问冷启动
+    # 常驻一台机器：消除冷启动。
+    #
+    # 之前是 auto_stop_machines="stop" + min_machines_running=0 ——
+    # 没人访问就停机，下次访问要等冷启动（几十秒到一分钟），
+    # 这段时间网关等不到源站就绪，用户拿到的是 **502**（实测冷启动首次请求 13.7s）。
+    #
+    # 代价：这台机器会一直跑着（shared-cpu-1x / 256mb），按量计费。
+    # 挂了卷之后 /data 跨重启保留，常驻的收益更明显 ——
+    # 冷启动不但慢，还会把服务端歌单库清空，得靠桌面端或网页版补推。
+    #
+    # 想省钱就改回 min_machines_running = 0，但要接受冷启动期的 502。
     auto_stop_machines = "stop"
     auto_start_machines = true
-    min_machines_running = 0
+    min_machines_running = 1
 
     [http_service.concurrency]
         type = "requests"

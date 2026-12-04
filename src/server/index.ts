@@ -19,7 +19,7 @@ import { URL } from "url";
 import AppConfig from "@shared/app-config/main";
 import PluginManager from "@shared/plugin-manager/main";
 import { dataDir, ipcRenderer } from "./stubs/electron.ts";
-import { handleProxyRequest } from "./proxy.ts";
+import { handleProxyRequest } from "./proxy/index.ts";
 import {
     handleRelayRequest,
     hasOnlineClient,
@@ -232,6 +232,20 @@ async function setupRuntime() {
 
 /*#endregion*/
 
+/**
+ * 服务器级超时与连接上限。
+ *
+ * 为什么要显式设：Node 的 `requestTimeout` 默认 5 分钟，
+ * `headersTimeout` 默认 60 秒 —— 对于一个跑在 Render 免费层（512MB / 0.1 CPU）
+ * 上的公开服务，这两个默认值都太长：
+ *
+ * - 一个慢请求能占住一个连接两分钟，攒够之后新连接建立不起来，
+ *   网关拿到连接失败就返回 **502**；
+ * - keep-alive 默认 5 秒，但半开连接会让 socket 堆积。
+ *
+ * 这里的数值与代理层的超时配套：代理 15s 建连超时 + 服务端 60s 请求超时，
+ * 保证代理一定先收手（返回 504），不会让服务端去超时。
+ */
 const server = http.createServer(async (req, res) => {
     const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
     const pathname = url.pathname;
@@ -248,6 +262,22 @@ const server = http.createServer(async (req, res) => {
     }
 
     try {
+        /**
+         * 运行时没就绪时，依赖插件/歌单库的接口一律返回 503。
+         *
+         * 这些接口在初始化完成前调用会拿到「插件数为 0」或空结果，
+         * 让上层误以为「搜不到歌」——比直接报 503 难查得多。
+         * 静态资源与健康检查不受影响（下面各自处理）。
+         */
+        if (!runtimeReady && pathname.startsWith("/api/")) {
+            const isProbe =
+                pathname === "/api/health" || pathname === "/api/ready";
+            if (!isProbe) {
+                sendNotReady(res);
+                return;
+            }
+        }
+
         /* 音源代理 */
         if (pathname === "/api/proxy") {
             handleProxyRequest(req, res);
@@ -532,11 +562,38 @@ const server = http.createServer(async (req, res) => {
 
         /* 健康检查 */
         if (pathname === "/api/health") {
+            // 没就绪时返回 503，而不是伪装成健康 ——
+            // 让平台的健康检查能看出「还在启动」，别把流量打进来。
+            if (!runtimeReady) {
+                sendJson(
+                    res,
+                    {
+                        ok: false,
+                        ready: false,
+                        error: runtimeError ?? "starting",
+                        version:
+                            process.env.MUSICFREE_APP_VERSION || __APP_VERSION__,
+                    },
+                    503,
+                );
+                return;
+            }
             sendJson(res, {
                 ok: true,
+                ready: true,
                 plugins: PluginManager.plugins.length,
                 version: process.env.MUSICFREE_APP_VERSION || __APP_VERSION__,
             });
+            return;
+        }
+
+        /* 就绪探针：给外部保活与平台用 */
+        if (pathname === "/api/ready") {
+            if (!runtimeReady) {
+                sendJson(res, { ready: false }, 503);
+                return;
+            }
+            sendJson(res, { ready: true });
             return;
         }
 
@@ -575,19 +632,83 @@ const server = http.createServer(async (req, res) => {
     }
 });
 
+/**
+ * 服务器级超时与连接上限。
+ *
+ * 为什么要显式设：Node 的 `requestTimeout` 默认 5 分钟，
+ * `headersTimeout` 默认 60 秒 —— 对于一个跑在 Render 免费层（512MB / 0.1 CPU）
+ * 上的公开服务，这两个默认值都太长：
+ *
+ * - 一个慢请求能占住一个连接两分钟，攒够之后新连接建立不起来，
+ *   网关拿到连接失败就返回 **502**；
+ * - keep-alive 默认 5 秒，但半开连接会让 socket 堆积。
+ *
+ * 这里的数值与代理层的超时配套：代理 15s 建连超时 + 服务端 60s 请求超时，
+ * 保证代理一定先收手（返回 504），不会让服务端去超时。
+ */
+server.requestTimeout = 60000;
+server.headersTimeout = 65000;
+server.keepAliveTimeout = 10000;
+server.maxConnections = 512;
+
+/**
+ * 运行时是否就绪。
+ *
+ * 为什么要单独一个状态：端口先监听、初始化后置位。
+ * 原来是「初始化完成才 listen」—— 插件加载、歌单库读取都在 listen 之前，
+ * 这段时间端口根本没开，进来的请求直接**连接被拒**，
+ * 网关拿不到连接就返回 **502**。
+ *
+ * 现在改成：
+ * - 端口立刻监听
+ * - 初始化没完成时，`/api/health` 返回 503，`/api/ready` 返回 503
+ * - 其余接口也返回 503（带明确说明），而不是让请求干等
+ *
+ * 这样冷启动期用户看到的是「服务正在启动，请稍候重试」，
+ * 而不是含义不明的 502。
+ */
+let runtimeReady = false;
+
+/** 初始化失败的错误信息（给 /api/health 带上，方便排查） */
+let runtimeError: string | null = null;
+
+/** 统一的服务未就绪响应 */
+function sendNotReady(res: http.ServerResponse, detail?: string) {
+    sendJson(
+        res,
+        {
+            error: "service starting",
+            detail:
+                detail ??
+                (runtimeError
+                    ? `初始化失败：${runtimeError}`
+                    : "服务正在启动，请稍候重试"),
+            ready: false,
+        },
+        503,
+    );
+}
+
 setupRuntime()
     .then(() => {
-        server.listen(port, host, () => {
-            console.log(`[server] MusicFree Web 已启动: http://${host}:${port}`);
-            console.log(`[server] 前端目录: ${webRoot}`);
-            if (!process.env.MUSICFREE_PROXY_ALLOWLIST) {
-                console.warn(
-                    "[server] 警告：未设置 MUSICFREE_PROXY_ALLOWLIST，音源代理对任意地址开放（仅建议自用）",
-                );
-            }
-        });
+        runtimeReady = true;
+        console.log("[server] 运行时初始化完成，服务已就绪");
     })
     .catch((e) => {
+        runtimeError = e instanceof Error ? e.message : String(e);
         console.error("[server] 初始化失败:", e);
+        // 初始化失败时进程必须退出，让平台重启它 ——
+        // 挂着一个「半死」的实例只会一直返回 503，比直接挂掉更难排查。
         process.exit(1);
     });
+
+// 端口先开，初始化在后台跑 —— 见上面 runtimeReady 的说明
+server.listen(port, host, () => {
+    console.log(`[server] BaiduDock（古楼亭）Web 已启动: http://${host}:${port}`);
+    console.log(`[server] 前端目录: ${webRoot}`);
+    if (!process.env.MUSICFREE_PROXY_ALLOWLIST) {
+        console.warn(
+            "[server] 警告：未设置 MUSICFREE_PROXY_ALLOWLIST，音源代理对任意地址开放（仅建议自用）",
+        );
+    }
+});

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildForwardOptions, isProxyAllowed } from "./proxy.ts";
+import { buildForwardOptions, isProxyAllowed } from "./index.ts";
 
 /** 一份够用的白名单 */
 const allowList = ["music.126.net", "gtimg.cn", "kugou.com"];

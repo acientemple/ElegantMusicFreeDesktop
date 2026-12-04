@@ -13,6 +13,17 @@
 import http from "http";
 import https from "https";
 import net from "net";
+import {
+    classifyProxyFailure,
+    PROXY_FAILURE_MESSAGE,
+    PROXY_FAILURE_STATUS,
+    PROXY_FIRST_BYTE_TIMEOUT_MS,
+    PROXY_TIMEOUT_MS,
+    resolveProxyTimeout,
+} from "./pure.ts";
+// 类型只能用 type 导入：Node 的 ESM 运行时没有类型信息，
+// 值导入会报 "does not provide an export named"
+import type { ProxyFailureKind } from "./pure.ts";
 
 /**
  * 域名白名单。
@@ -137,8 +148,29 @@ export function buildForwardOptions(
 /**
  * 把请求转发到目标地址，响应原样回给客户端。
  *
+ * ## 超时为什么必须有
+ *
+ * 上游半开（连上了但迟迟不返回数据）时，`req` 既不触发 error 也不触发 response，
+ * 请求会**无限期悬挂**。桌面版的转发器也有这个问题，但它只监听 127.0.0.1；
+ * Web 版把它搬进了公网容器，一个挂起的请求就会占住连接与文件描述符，
+ * 攒够之后新连接建立不起来 —— 网关拿到连接失败，用户看到的是 502。
+ *
+ * 所以这里加两段超时：
+ * - **建连超时**（`PROXY_TIMEOUT_MS`）：DNS + TCP + TLS 全程
+ * - **首字节超时**（`PROXY_FIRST_BYTE_TIMEOUT_MS`）：连上后多久拿不到响应头
+ *
+ * ## 错误语义
+ *
+ * 转发失败不再一律 500，而是区分：
+ * - `502 Bad Gateway`：上游没接住（连接被拒、DNS 失败、TLS 失败）
+ * - `504 Gateway Timeout`：上游接住了但没在时间内给数据
+ *
+ * 这样日志里能一眼分清「本服务返回的 502」和「网关返回的 502」——
+ * 前者是上游音源的问题，后者是实例本身不可达，根因完全不同。
+ *
  * @param browserHeaders 浏览器发过来的头（会被过滤掉逐跳头与本地信息）
  * @param pluginHeaders  插件给的请求头（原样保留，QQ 音乐的 referer 靠它）
+ * @param timeoutMs      这次转发的总超时上限
  */
 export function forwardRequest(
     clientRes: http.ServerResponse,
@@ -146,11 +178,67 @@ export function forwardRequest(
     method: string,
     browserHeaders: Record<string, string>,
     pluginHeaders: Record<string, string> = {},
+    timeoutMs: number = PROXY_TIMEOUT_MS,
 ) {
     const options = buildForwardOptions(url, method, browserHeaders, pluginHeaders);
+    const totalTimeout = resolveProxyTimeout(timeoutMs);
 
     const protocol = url.startsWith("https") ? https : http;
+
+    /** 是不是我们自己触发的超时 —— 与真正的上游故障区分开 */
+    let timedOut = false;
+    /** 响应是否已经写过 —— 避免重复 writeHead 抛 ERR_HTTP_HEADERS_SENT */
+    let responded = false;
+
+    /**
+     * 两个计时器放在对象里持有。
+     *
+     * 用对象而不是两个 `let`：响应回调（在 `protocol.request` 里注册）
+     * 需要在**声明之前**就能引用它们，而 `let` 单独声明再赋值
+     * 会被 lint 判成 prefer-const。放对象里就没有这个矛盾。
+     */
+    const timers: {
+        connect?: NodeJS.Timeout;
+        firstByte?: NodeJS.Timeout;
+    } = {};
+
+    /** 撤掉两个计时器 —— 拿到响应头、出错、客户端断开时都要调 */
+    const clearTimers = () => {
+        if (timers.connect) {
+            clearTimeout(timers.connect);
+        }
+        if (timers.firstByte) {
+            clearTimeout(timers.firstByte);
+        }
+    };
+
+    const failClient = (kind: ProxyFailureKind, detail?: string) => {
+        if (responded || clientRes.headersSent) {
+            return;
+        }
+        responded = true;
+        const status = PROXY_FAILURE_STATUS[kind];
+        const message = PROXY_FAILURE_MESSAGE[kind];
+        clientRes.writeHead(status, {
+            "Content-Type": "text/plain; charset=utf-8",
+            "X-MusicFree-Proxy-Error": kind,
+        });
+        clientRes.end(message);
+        if (detail) {
+            console.error(`[proxy] ${kind}: ${detail}`);
+        }
+    };
+
     const req = protocol.request(url, options, (targetRes) => {
+        // 拿到响应头 = 上游接住了，两段计时器都用不上了
+        clearTimers();
+
+        if (responded) {
+            // 理论上不会走到：失败分支已经写过响应
+            targetRes.destroy();
+            return;
+        }
+        responded = true;
         clientRes.writeHead(targetRes.statusCode, targetRes.headers);
         targetRes.pipe(clientRes, { end: true });
 
@@ -166,16 +254,39 @@ export function forwardRequest(
         });
     });
 
+    // 建连超时：DNS / TCP / TLS 全程的上限
+    timers.connect = setTimeout(() => {
+        timedOut = true;
+        req.destroy(new Error("upstream connect timeout"));
+    }, totalTimeout);
+
+    // 首字节超时：连上了但对方不吭声（半开连接）
+    timers.firstByte = setTimeout(() => {
+        timedOut = true;
+        req.destroy(new Error("upstream first byte timeout"));
+    }, Math.min(PROXY_FIRST_BYTE_TIMEOUT_MS, totalTimeout));
+
     req.on("error", (error) => {
-        console.error("Error forwarding request:", error);
-        clientRes.writeHead(500, { "Content-Type": "text/plain" });
-        clientRes.end("Internal Server Error");
+        clearTimers();
+        const kind = classifyProxyFailure(error, timedOut);
+        failClient(kind, error instanceof Error ? error.message : String(error));
+    });
+
+    // 客户端先走了就把上游也断掉，同时撤掉计时器 ——
+    // 否则没人等的请求还会占着定时器直到超时。
+    clientRes.on("close", () => {
+        clearTimers();
+        req.destroy();
     });
 
     req.end();
 }
 
-export function handleProxyRequest(req: http.IncomingMessage, res: http.ServerResponse) {
+export function handleProxyRequest(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    timeoutMs: number = PROXY_TIMEOUT_MS,
+) {
     // 请求路径是 /api/proxy?url=...&method=...&headers=...
     const query = new URL(req.url || "/", "http://localhost").searchParams;
     const url = query.get("url");
@@ -209,5 +320,6 @@ export function handleProxyRequest(req: http.IncomingMessage, res: http.ServerRe
         req.headers as Record<string, string>,
         // 插件自己给的头：原样保留 —— QQ 音乐的音源要 referer 才不会被 CDN 拒
         headers as Record<string, string>,
+        timeoutMs,
     );
 }
