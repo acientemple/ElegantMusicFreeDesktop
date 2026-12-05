@@ -269,8 +269,17 @@ async function main() {
             );
 
             // 第一次双击 → 队首
+            // 条件轮询代替固定 sleep：渲染慢时固定等待会读到中间态
             await doubleClick(send, cx, cy);
-            await sleep(1000);
+            await waitFor(
+                evaluate,
+                `(() => {
+                    const rows = document.querySelectorAll('.music-list-container tbody tr');
+                    return rows.length > 0 &&
+                        Math.min(...Array.from(rows).map(r => Number(r.dataset.tableIndex))) === 0;
+                })()`,
+                5000,
+            );
             list = await readList(evaluate);
             assert(
                 "双击跳到队首",
@@ -279,17 +288,32 @@ async function main() {
             );
 
             // 第二次双击 → 队尾
+            // 虚拟列表分页是异步补齐的，双击后 scrollTop 分几次才到位；
+            // 原来固定 sleep(1500) 偶发不够（出现过末行 39 / scrollTop 246）。
+            // 改成条件轮询 + 二次确认，避免「短暂到位」的假阳性。
             await doubleClick(send, cx, cy);
-            await sleep(1500);
+            const tailExpression = `(() => {
+                const pc = document.querySelector('#page-container');
+                if (!pc) return false;
+                const max = Math.round(pc.scrollHeight - pc.clientHeight);
+                return max > 0 && Math.round(pc.scrollTop) >= max - 8;
+            })()`;
+            let tailReached = await waitFor(evaluate, tailExpression, 10000);
+            if (tailReached) {
+                await sleep(400);
+                tailReached = await evaluate(tailExpression);
+            }
             list = await readList(evaluate);
             const atTail =
+                tailReached &&
                 list.maxScroll !== null &&
                 list.scrollTop >= list.maxScroll - 8 &&
                 list.lastIndex !== null;
             assert(
                 "再双击跳到队尾",
                 atTail,
-                `scrollTop=${list.scrollTop} / max=${list.maxScroll}，末行=${list.lastIndex}`,
+                `scrollTop=${list.scrollTop} / max=${list.maxScroll}，末行=${list.lastIndex}` +
+                    (tailReached ? "" : "（等待滚动到位超时）"),
             );
         }
     } finally {

@@ -123,7 +123,11 @@ async function main() {
     } catch {
         /* 未运行 */
     }
-    if (!targets.some((t) => t.type === "page")) {
+    // 只认真正的主窗口 target：上一个冒烟脚本 kill 进程树后，
+    // /json/list 可能短暂残留 about:blank 之类的页，连上去会得到误导性结果。
+    const hasMainWindow = (list) =>
+        list.some((t) => t.type === "page" && t.url.includes("main_window"));
+    if (!hasMainWindow(targets)) {
         console.log("  应用未运行，正在启动…");
         const env = { ...process.env, MUSICFREE_DEBUG_PORT: port };
         delete env.ELECTRON_RUN_AS_NODE;
@@ -136,7 +140,7 @@ async function main() {
             await sleep(1000);
             try {
                 targets = await getJson("/json/list");
-                if (targets.some((t) => t.type === "page")) break;
+                if (hasMainWindow(targets)) break;
             } catch {
                 /* 继续等 */
             }
