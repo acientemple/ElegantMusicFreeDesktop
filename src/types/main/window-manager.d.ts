@@ -36,6 +36,11 @@ export interface IWindowManager {
      */
     on<T extends keyof IWindowEvents>(event: T, listener: (data: IWindowEvents[T]) => void): void;
 
+    /**
+     * 取消事件监听（与 `on` 配对）
+     */
+    off<T extends keyof IWindowEvents>(event: T, listener: (data: IWindowEvents[T]) => void): void;
+
 
     /**
      * 显示主窗口

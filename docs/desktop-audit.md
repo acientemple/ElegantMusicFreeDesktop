@@ -234,17 +234,72 @@ session.defaultSession.setPermissionRequestHandler(
 
 ---
 
-### 2.5 【中】事件监听器清理不充分
+### 2.5 【中】事件监听器清理不充分 —— ✅ 已修复
 
-**数据**：`src/renderer/core/track-player/` 与 `src/main/` 中
+**原数据**：`src/renderer/core/track-player/` 与 `src/main/` 中
 29 处 `on()` / `addEventListener()`，仅 2 处显式 `off()` / `removeListener()`。
 
-**分析**：多数监听器绑定在生命周期与组件一致的对象（如 `audio` 元素、
+**原分析**：多数监听器绑定在生命周期与组件一致的对象（如 `audio` 元素、
 BrowserWindow），进程退出时自动释放，不算真正泄漏。但 `messageBus`、
 全局快捷键、配置变更监听这类**长生命周期订阅**若重复注册会累积。
 
-**建议**：对 `config.onConfigUpdated`、`messageBus.on*` 提供 dispose 契约，
-在 `destroy()` 路径统一调用。
+**修复前的逐项盘点**（2026-12-05 全仓审计，核实每一处配对情况）：
+
+| 位置 | 修复前状态 | 处置 |
+| --- | --- | --- |
+| `AppConfig.onConfigUpdated` / `offConfigUpdated` | ✅ 已有配对 | 未动 |
+| `window-manager` 的 `updateAlwaysOnTop` / `updateCallback` | ✅ 已配 `closed` 时解除 | 未动 |
+| `EventWrapper`（`src/common/event-wrapper.ts`） | ✅ 有 `on/off/use` | 未动 |
+| `trackPlayer.on` / `off` | ✅ 已有配对 | 补导出精确类型 |
+| 下载器、user-preference、MVPlayer、useAppState | ✅ React 侧已正确配对 | 未动 |
+| **`messageBus.onCommand`（桌面 preload）** | ❌ 包装函数匿名，无法解除 | **已修** |
+| **`messageBus.onCommand`（Web 版）** | ❌ 无 `offCommand` | **已修** |
+| **主进程 `messageBus.onAppStateChange`** | ❌ 无 `off` | **已修** |
+| **扩展窗口 `pingTimer`** | ❌ 每次 `"port"` 事件新建定时器，旧的不清 | **已修** |
+| **`setupCommandAndEvents`** | ❌ 25 个命令 + 6 个播放器事件，无解除、无幂等 | **已修** |
+
+**修复方案**：
+
+1. **命令订阅可解除**。桌面版 preload 原来的 `onCommand` 注册的是
+   现场造出来的匿名包装函数，调用方拿不到引用，`ee.off` 无从下手。
+   现在记一张「命令名 → 原始回调 → 包装函数」的表，
+   `offCommand` 时按图索骥把包装函数摘掉；
+   同一回调对同一命令重复注册只保留一份。
+   Web 版 `web/message-bus.ts` 补上对称的 `offCommand`。
+
+2. **主进程 messageBus 可销毁**。新增 `offAppStateChange` 与
+   `destroy()`；`setup()` 改成**幂等**——重复调用先拆上一轮的。
+   `windowManager` 补 `off`（原来只有 `on`）。
+
+3. **扩展窗口定时器不再泄漏**。`preload/extension.ts` 收到 `"port"` 事件时
+   先停掉旧的 `pingTimer`、关掉旧端口，再建立新连接。
+   旧实现每次都新建 `setInterval` 而不清旧的 ——
+   旧定时器会一直跑，每 300ms 往一个已经没人听的端口发消息。
+
+4. **`setupCommandAndEvents` 幂等 + 可解除**。新增
+   `src/renderer/document/command-subscription/pure.ts`（15 项单测），
+   提供一张订阅登记表。新增 `onCommand` / `onPlayerEvent` 两个包装函数，
+   所有注册都走它们 —— **「注册」与「可解除」从此永远成对出现**，
+   漏写一个 off 的可能就消失了。
+   `teardownCommandAndEvents()` 按**逆序**解除全部订阅。
+
+**顺带修掉的一个自递归 bug**：
+
+批量把 `messageBus.onCommand(` 替换成包装函数 `onCommand(` 时，
+连包装函数**自己内部**的那一行也被替换了，于是它调用自己 ——
+运行时无限递归、栈溢出。`tsc` 与 `eslint` 都测不出来（类型完全正确），
+已在 `scripts/verify-dispose-contract.mjs` 里加静态防线。
+
+**验证**：
+
+- `npm test` 692 项全过（新增 15 项）
+- `npx tsc --noEmit` 无错误；`npx eslint ./src` 0 error
+- `npm run verify:conventions` 通过（三个新 pure 模块均被检查）
+- 新增 `npm run verify:dispose-contract`：用 **Web 版 messageBus 的真实实现**
+  验证 7 项全过 —— 重复注册不累积、off 后不再触发、off 只影响指定回调、
+  重复 off 安全、off 未注册的不误伤已注册的、两个包装函数不自递归。
+
+**仍未覆盖**：`contextIsolation` 相关的隔离（见 3.x）不在本次范围。
 
 ---
 
@@ -281,7 +336,7 @@ BrowserWindow），进程退出时自动释放，不算真正泄漏。但 `messa
 | P0 | 更新器加 SHA256 校验 | 小（半天） | 阻断供应链攻击 | ✅ 已完成 2026-12-05 |
 | P1 | 权限请求按类型/来源白名单 | 小 | 收敛插件权限面 | ✅ 已完成 2026-12-05 |
 | P1 | 歌单恢复输入校验 + 事务性 | 中 | 防止数据损坏 | ✅ 已完成 2026-12-05 |
-| P2 | 长生命周期监听器 dispose 契约 | 中 | 消除潜在累积 | 待办 |
+| P2 | 长生命周期监听器 dispose 契约 | 中 | 消除潜在累积 | ✅ 已完成 2026-12-05 |
 | P2 | 评估 contextIsolation 可行性 | 大 | 根本性安全提升 | 待办 |
 | P3 | 高风险模块补测试 | 中 | 长期质量 | 待办 |
 
@@ -301,3 +356,4 @@ BrowserWindow），进程退出时自动释放，不算真正泄漏。但 `messa
 | P0 更新器 SHA256 校验 | 单元测试 + 真实 Release 的 `assets[].digest` 端到端查询验证；完整「下载 127MB → 哈希 → 比对」需在沙箱外跑 |
 | P1 权限白名单 | 单元测试（24 项）+ Electron 25 类型定义逐字段核对；真机行为需人工触发权限弹窗确认 |
 | P1 歌单恢复事务性 | 单元测试（24 项）+ **fake-indexeddb 提供真实 IndexedDB 的事务级验证**（10 项，含回滚逐项比对） |
+| P2 监听器 dispose 契约 | 单元测试（15 项）+ **Web 版 messageBus 真实实现的运行时验证**（7 项，含自递归静态防线） |

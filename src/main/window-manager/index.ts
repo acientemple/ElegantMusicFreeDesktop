@@ -106,6 +106,17 @@ class WindowManager implements IWindowManager {
         this.ee.on(event, listener);
     }
 
+    /**
+     * 取消事件订阅。
+     *
+     * 与 `on` 配对。`WindowManager` 是模块级单例、生命周期与主进程一致，
+     * 所以订阅者若不打算活到进程结束，就必须能取消 ——
+     * 否则重复 setup 会让同一个监听器挂多次。
+     */
+    public off<T extends keyof IWindowEvents>(event: T, listener: (data: IWindowEvents[T]) => void) {
+        this.ee.off(event, listener);
+    }
+
     /**************************** Main Window ***************************/
     private createMainWindow() {
         // 清理旧窗口

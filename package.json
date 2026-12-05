@@ -27,7 +27,8 @@
     "verify:web-deploy:build": "node scripts/verify-web-deploy-build.js",
     "verify:web-deploy:public": "node scripts/verify-web-deploy-public.js",
     "prepare": "husky",
-    "verify:resume-transaction": "node scripts/verify-resume-transaction.mjs"
+    "verify:resume-transaction": "node scripts/verify-resume-transaction.mjs",
+    "verify:dispose-contract": "node --experimental-strip-types scripts/verify-dispose-contract.mjs"
   },
   "keywords": [],
   "author": {

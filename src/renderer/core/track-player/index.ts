@@ -80,7 +80,14 @@ const {
 } = _trackPlayerStore;
 
 
-interface InternalPlayerEvents {
+/**
+ * 播放器内部事件的类型映射。
+ *
+ * 导出它，是为了让订阅方（如 `document/commands.ts`）
+ * 直接复用这份精确定义 —— 自己重新推导一遍枚举，
+ * 很容易把 track-player 并不支持的事件也算进去。
+ */
+export interface InternalPlayerEvents {
     [PlayerEvents.RepeatModeChanged]: (repeatMode: RepeatMode) => void;
     [PlayerEvents.MusicChanged]: (musicItem: IMusic.IMusicItem | null) => void;
     [PlayerEvents.LyricChanged]: (parser: LyricParser | null) => void;

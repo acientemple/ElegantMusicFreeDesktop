@@ -1,5 +1,6 @@
 import { IAppState, ICommand } from "@shared/message-bus/type";
 import { IWindowManager } from "@/types/main/window-manager";
+import type { IWindowEvents } from "@/types/main/window-manager";
 import { BrowserWindow, ipcMain, MessageChannelMain } from "electron";
 import { PlayerState, RepeatMode } from "@/common/constant";
 import EventEmitter from "eventemitter3";
@@ -22,7 +23,13 @@ class MessageBus {
         stateChanged: [IAppState, IAppState]
     }>();
 
+    /** setup 时注册的那些监听，destroy 时要逐个摘掉 */
+    private teardownHandlers: Array<() => void> = [];
+
     public setup(windowManager: IWindowManager) {
+        // 重复 setup 会让监听器挂两次 —— 先拆掉上一轮的
+        this.destroy();
+
         this.windowManager = windowManager;
 
         // 配置现有窗口
@@ -30,23 +37,61 @@ class MessageBus {
         for (const bWindow of extensionWindows) {
             this.createPortForExtensionWindow(bWindow);
         }
-        windowManager.on("WindowCreated", (data) => {
+
+        const onWindowCreated = (data: IWindowEvents["WindowCreated"]) => {
             if (data.windowName !== "main") {
                 this.createPortForExtensionWindow(data.browserWindow);
             }
+        };
+        windowManager.on("WindowCreated", onWindowCreated);
+        this.teardownHandlers.push(() => {
+            windowManager.off("WindowCreated", onWindowCreated);
         });
 
-        ipcMain.on("@shared/message-bus/sync-app-state", (_, data: IAppState) => {
+        const onSyncAppState = (_: unknown, data: IAppState) => {
             this.appState = {
                 ...this.appState,
                 ...data,
             };
             this.ee.emit("stateChanged", this.appState, data);
+        };
+        ipcMain.on("@shared/message-bus/sync-app-state", onSyncAppState);
+        this.teardownHandlers.push(() => {
+            ipcMain.removeListener(
+                "@shared/message-bus/sync-app-state",
+                onSyncAppState,
+            );
         });
+    }
+
+    /**
+     * 拆除 setup 注册的所有监听。
+     *
+     * 幂等：重复调用安全。
+     */
+    public destroy() {
+        for (const teardown of this.teardownHandlers) {
+            try {
+                teardown();
+            } catch (e) {
+                console.log("messageBus 拆除监听失败", e);
+            }
+        }
+        this.teardownHandlers = [];
     }
 
     public onAppStateChange(cb: (state: IAppState, changedAppState: IAppState) => void) {
         this.ee.on("stateChanged", cb);
+    }
+
+    /**
+     * 取消状态订阅。
+     *
+     * 与 `onAppStateChange` 配对。少了它，重复注册会累积 ——
+     * 每注册一次，状态变更就会被处理一遍。
+     */
+    public offAppStateChange(cb: (state: IAppState, changedAppState: IAppState) => void) {
+        this.ee.off("stateChanged", cb);
     }
 
     /**

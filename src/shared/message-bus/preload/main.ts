@@ -130,15 +130,77 @@ function setFrameProvider(provider: (from: number) => void) {
     frameProvider = provider;
 }
 
+/**
+ * 命令订阅表：命令名 → 该命令的订阅记录。
+ *
+ * 为什么要这层间接：
+ *   `ee.on("command", wrapper)` 里的 wrapper 是现场造出来的匿名函数，
+ *   调用方拿不到它的引用，`ee.off` 就无从下手 ——
+ *   于是每注册一次命令就多一个永远解不掉��监听器。
+ *
+ * 这里把「命令名 → 原始回调 → 包装函数」记下来，
+ * `offCommand` 时就能按图索骥把包装函数摘掉。
+ *
+ * 同一个回调对同一命令重复注册时只保留一份
+ * （Set 语义），与 Web 版 `web/message-bus.ts` 的行为保持一致。
+ */
+const commandSubscriptions = new Map<
+    string,
+    Map<
+        (data: any, from: "main" | number) => void,
+        (payload: { command: string; data?: any }, from: "main" | number) => void
+    >
+>();
+
 function onCommand<K extends keyof ICommand>(
     command: K,
     cb: (data: ICommand[K], from: "main" | number) => void,
 ) {
-    ee.on("command", (payload, from) => {
-        if (payload.command === command) {
+    const commandName = command as string;
+    const listeners = commandSubscriptions.get(commandName) ?? new Map();
+    if (listeners.has(cb as any)) {
+        // 同一个回调重复注册 —— 不重复挂
+        return;
+    }
+
+    const wrapper = (
+        payload: { command: string; data?: any },
+        from: "main" | number,
+    ) => {
+        if (payload.command === commandName) {
             cb?.(payload.data, from);
         }
-    });
+    };
+
+    listeners.set(cb as any, wrapper);
+    commandSubscriptions.set(commandName, listeners);
+    ee.on("command", wrapper);
+}
+
+/**
+ * 取消命令订阅。
+ *
+ * @param command 命令名
+ * @param cb 之前传给 onCommand 的同一个回调
+ */
+function offCommand<K extends keyof ICommand>(
+    command: K,
+    cb: (data: ICommand[K], from: "main" | number) => void,
+) {
+    const commandName = command as string;
+    const listeners = commandSubscriptions.get(commandName);
+    if (!listeners) {
+        return;
+    }
+    const wrapper = listeners.get(cb as any);
+    if (!wrapper) {
+        return;
+    }
+    ee.off("command", wrapper);
+    listeners.delete(cb as any);
+    if (listeners.size === 0) {
+        commandSubscriptions.delete(commandName);
+    }
 }
 
 function sendCommand<K extends keyof ICommand>(command: K, data: ICommand[K]) {
@@ -209,6 +271,7 @@ function syncAppStateTo(appState: IAppState, processId: "main" | number) {
 const mod = {
     syncAppState,
     onCommand,
+    offCommand,
     sendCommand,
     pushVisualizationFrame,
     setFrameProvider,

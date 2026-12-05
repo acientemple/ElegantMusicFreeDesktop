@@ -49,6 +49,26 @@ export const messageBus = {
         set.add(cb as ICommandHandler);
         commandHandlers.set(command as string, set);
     },
+    /**
+     * 取消命令订阅。
+     *
+     * 与桌面版 preload 的 `offCommand` 语义一致：
+     * 同一个回调对同一命令重复注册只保留一份，
+     * 取消时按引用精确移除。
+     */
+    offCommand<K extends keyof ICommand>(
+        command: K,
+        cb: (data: ICommand[K], from: "main" | number) => void,
+    ) {
+        const set = commandHandlers.get(command as string);
+        if (!set) {
+            return;
+        }
+        set.delete(cb as ICommandHandler);
+        if (set.size === 0) {
+            commandHandlers.delete(command as string);
+        }
+    },
     sendCommand<K extends keyof ICommand>(command: K, data?: ICommand[K]) {
         commandHandlers.get(command as string)?.forEach((cb) => {
             try {

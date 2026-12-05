@@ -16,11 +16,25 @@ let pingTimer: NodeJS.Timeout | null = null;
 const cachedMessages: IPortMessage[] = [];
 
 ipcRenderer.on("port", (e) => {
+    // 先收掉上一个连接留下的东西，再建立新连接。
+    //
+    // "port" 事件可能来第二次（窗口重建、端口重新挂载），
+    // 旧实现每次都新建 setInterval 而不清旧的 —— 旧定时器会一直跑，
+    // 每 300ms 往一个已经没人听的端口发消息，直到窗口销毁。
+    stopPingTimer();
+    if (extPort) {
+        try {
+            extPort.close();
+        } catch {
+            // 端口可能已经被关掉了，忽略
+        }
+        extPort = null;
+    }
+    connected = false;
+
     extPort = e.ports[0];
     pingTimer = setInterval(() => {
-        console.log("ping");
-        // 向主进程发送 ping
-        extPort.postMessage({
+        extPort?.postMessage({
             type: "ping",
             timestamp: Date.now(),
         });
@@ -38,17 +52,24 @@ ipcRenderer.on("port", (e) => {
             ee.emit("visualizationFrame", data.payload);
         } else if (data.type === "ping") {
             connected = true;
-            clearInterval(pingTimer);
-            pingTimer = null;
+            stopPingTimer();
             if (cachedMessages.length) {
                 cachedMessages.forEach((message) => {
-                    extPort.postMessage(message);
+                    extPort?.postMessage(message);
                 });
                 cachedMessages.length = 0;
             }
         }
     };
 });
+
+/** 停掉 ping 定时器（幂等） */
+function stopPingTimer() {
+    if (pingTimer) {
+        clearInterval(pingTimer);
+        pingTimer = null;
+    }
+}
 
 function sendCommand<T extends keyof ICommand>(command: T, data?: ICommand[T]) {
     const message: IPortMessage = {

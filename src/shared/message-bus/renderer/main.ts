@@ -3,6 +3,13 @@ import { IAppState, ICommand } from "@shared/message-bus/type";
 interface IMod {
     syncAppState: (appState: IAppState, to?: "main" | number) => void;
     onCommand: <K extends keyof ICommand>(command: K, cb: (data: ICommand[K], from: "main" | number) => void) => void;
+    /**
+     * 取消命令订阅。
+     *
+     * 没有这个方法时，重复注册命令（比如热重载后重新 setup）
+     * 会让同一个命令被处理多次。
+     */
+    offCommand: <K extends keyof ICommand>(command: K, cb: (data: ICommand[K], from: "main" | number) => void) => void;
     sendCommand: <K extends keyof ICommand>(command: K, data?: ICommand[K]) => void;
     /** 把一帧音频分析数据回给订阅了频谱的扩展窗口（to 指定只回给某窗口） */
     pushVisualizationFrame: (frame: IVisualization.IAudioFrame, to?: number) => void;
