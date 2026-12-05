@@ -391,10 +391,10 @@ Electron 集成层（窗口真实创建、IPC 真实往返）仍只能靠冒烟�
 本轮补的四个 pure 模块都是**已接入真实代码**的（不是死代码），
 判定逻辑的修改会真实影响行为。
 
-> **当前总数注记（2026-12-05 晚，二次更新）**：以上是 P3 阶段的历史快照（798 项 / 68 个测试文件）。
-> 其后 P1 三项功能（托盘歌词开关、睡眠定时、歌单随机子集）、#51 补测，
-> 以及「54 个 pure 模块导出覆盖补强」陆续合入，
-> 目前 `npm test` 为 **891 项 / 73 个测试文件**，pure 模块 54 个。
+> **当前总数注记（2026-12-06 凌晨，三次更新）**：以上是 P3 阶段的历史快照（798 项 / 68 个测试文件）。
+> 其后 P1 三项功能（托盘歌词开关、睡眠定时、歌单随机子集）、#51 补测、
+> 「54 个 pure 模块导出覆盖补强」，以及 Last.fm scrobble 功能陆续合入，
+> 目前 `npm test` 为 **940 项 / 77 个测试文件**，pure 模块 55 个。
 > 上表各阶段数字保留原值以反映当时的增量，不代表当前基线。
 
 **54 个 pure 模块导出覆盖补强（2026-12-05 晚）**：逐个审计发现 54 个 `pure.ts`
@@ -435,6 +435,36 @@ Electron 集成层（窗口真实创建、IPC 真实往返）仍只能靠冒烟�
 自此「下拉菜单点击后的播放链路」从「仅静态验收 + 需人工确认」升级为
 **可重复运行的真实服务层链路验证**；真机 CDP 冒烟仍未覆盖菜单点击，
 如需端到端确认仍需人工各点一次，但不再是唯一手段。
+
+**Last.fm scrobble（2026-12-06，+49 项测试）**：新增桌面播放器的收听记录
+上报能力，设计文档见 `docs/superpowers/specs/2026-12-06-lastfm-scrobble-design.md`。
+按「不碰音频链路」硬约束，实现为**纯旁路监听**：
+
+- 接入面只有 `trackPlayer.on(MusicChanged / StateChanged / ProgressChanged)`
+  三个公开事件 + `AppConfig.onConfigUpdate`；**`track-player/index.ts` 零改动**，
+  不碰 `audio-controller` / `AudioContext` / `captureStream` / `crossOrigin` / gain /
+  `<audio>`，也不注册 `setAutoNextInterceptor`。
+- 分四层：`pure.ts`（签名串 / 参数表 / 响应解析 / scrobble 官方阈值 / 播放会话
+  状态机，24 项）、`client.ts`（可注入 `postForm`/`md5` 的 API 客户端，9 项）、
+  `runtime.ts`（可注入编排：授权三段式 + 事件驱动 + 热启停，9 项）、
+  `index.ts`（薄装配：真实 axios + crypto-js + trackPlayer + AppConfig）。
+- `assembly.test.ts`（7 项）用 `registerHooks` 加载**真实 `index.ts`**，
+  断言只注册 3 个播放器事件、全程 `forbiddenCalls` 为空（零音频触碰），
+  并验证「切歌 → nowPlaying POST（含正确 `api_sig`）→ 播放达标 → 一次 scrobble」、
+  授权写入 session key、`teardown` 解绑。
+- 凭据方案为 **BYOK**：不内置、不编造任何 Last.fm 应用级 Key/Secret，
+  由用户在设置页填自己的凭据并走标准桌面授权（getToken → 浏览器 → getSession）。
+  真机无法验证 Last.fm 真实网络往返（需用户自己的凭据），如实标注；
+  可验证的是请求参数/签名符合协议 + 播放器事件链路不回归。
+- 风险与 dev/prod 说明（凭据明文落盘、无离线补传、元数据原样上报、
+  `contextIsolation` 下必须用 `crypto-js` 而非 `node:crypto`、CORS 依赖
+  `webSecurity:false`）均写入设计文档 §7。
+
+**本轮校验**：`npm test` **940 项全过**（891 + 49）、`npx tsc --noEmit` 0 错、
+`npx eslint ./src` 0 error（247 warnings 与基线一致）、
+`npm run verify:conventions` 通过（i18n 600 key / pure 模块 55 个 / 导出覆盖 0 缺口）、
+`npm run package` + `deploy:portable` 成功、`verify:desktop` 7/7、
+`verify:isolation` 13/13、隐私与凭据扫描 clean。
 
 ---
 

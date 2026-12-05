@@ -28,6 +28,18 @@ interface _IAppConfig {
     "playMusic.whenDeviceRemoved": "pause" | "play";
     /** 歌单随机子集播放的歌曲数，1–999；由 clampSubsetSize 钳制 */
     "playMusic.randomSubsetSize": number;
+
+    /** 是否启用 Last.fm scrobble（关闭时完全不发网络请求） */
+    "lastfm.enabled": boolean;
+    /** 用户自行申请的 Last.fm API Key（不内置任何应用级凭据） */
+    "lastfm.apiKey": string;
+    /** 用户自行申请的 Last.fm API Secret，仅用于 api_sig 签名 */
+    "lastfm.apiSecret": string;
+    /** 桌面授权换取的 session key（sk），长期有效 */
+    "lastfm.sessionKey": string;
+    /** 授权返回的用户名，仅用于设置页展示连接状态 */
+    "lastfm.username": string;
+
     /** 睡眠定时模式（倒计时在内存，重启不续跑） */
     "sleepTimer.mode": "off" | "duration" | "endOfQueue";
     /** 睡眠定时「指定时长」的分钟数，1–600 */

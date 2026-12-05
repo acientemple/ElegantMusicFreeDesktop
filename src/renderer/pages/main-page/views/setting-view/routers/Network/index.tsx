@@ -6,6 +6,7 @@ import { normalizeFileSize } from "@/common/normalize-util";
 import { Trans, useTranslation } from "react-i18next";
 import useAppConfig from "@/hooks/useAppConfig";
 import { appUtil } from "@shared/utils/renderer";
+import LastFmSettingItem from "../../components/LastFmSettingItem";
 
 
 interface IProxyStatus {
@@ -156,6 +157,12 @@ export default function Network() {
                     {t("settings.network.clear_cache")}
                 </div>
             </div>
+
+            <div className="network-lastfm-divider"></div>
+            <div className="network-lastfm-title">
+                {t("settings.network.lastfm_title")}
+            </div>
+            <LastFmSettingItem></LastFmSettingItem>
         </div>
     );
 }

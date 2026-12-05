@@ -21,6 +21,19 @@
     gap: 24px;
   }
 
+  & .network-lastfm-divider {
+    height: 1px;
+    margin: 22px 0 16px;
+    background: var(--placeholderColor);
+    opacity: 0.6;
+  }
+
+  & .network-lastfm-title {
+    margin-bottom: 10px;
+    font-size: 1rem;
+    font-weight: 600;
+  }
+
   & .proxy-status-panel {
     margin: 12px 0 18px;
     padding: 10px 14px;

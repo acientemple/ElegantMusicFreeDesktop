@@ -1,0 +1,52 @@
+.setting-view--lastfm-item {
+    width: 100%;
+
+    & .lastfm-fields {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 18px;
+        margin: 6px 0 12px;
+    }
+
+    & .lastfm-status-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 12px;
+        margin-bottom: 8px;
+    }
+
+    & .lastfm-status {
+        font-size: 0.9rem;
+        opacity: 0.85;
+    }
+
+    & .lastfm-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+
+        & button {
+            border: none;
+            border-radius: 4px;
+            padding: 0.45rem 0.9rem;
+            font-size: 0.9rem;
+            cursor: pointer;
+            color: #fff;
+            background-color: var(--primaryColor);
+
+            &:disabled {
+                opacity: 0.45;
+                cursor: default;
+            }
+        }
+    }
+
+    & .lastfm-hint {
+        font-size: 0.85rem;
+        opacity: 0.55;
+        line-height: 1.6;
+        word-break: break-all;
+    }
+}
