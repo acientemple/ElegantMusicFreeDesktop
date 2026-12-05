@@ -141,6 +141,10 @@ class WindowManager implements IWindowManager {
             resizable: true,
             webPreferences: {
                 preload: MAIN_WINDOW_PRELOAD_WEBPACK_ENTRY,
+                // Electron 12+ 默认 contextIsolation:true；真机实测 main world 取不到
+                // require/process/module。显式写出来固化现状，防止升级后行为漂移，
+                // 详见 docs/superpowers/specs/2026-12-05-context-isolation-assessment.md。
+                contextIsolation: true,
                 nodeIntegration: true,
                 nodeIntegrationInWorker: true,
                 webSecurity: false,
@@ -315,6 +319,10 @@ class WindowManager implements IWindowManager {
             transparent: true,
             webPreferences: {
                 preload: LRC_WINDOW_PRELOAD_WEBPACK_ENTRY,
+                // Electron 12+ 默认 contextIsolation:true；真机实测 main world 取不到
+                // require/process/module。显式写出来固化现状，防止升级后行为漂移，
+                // 详见 docs/superpowers/specs/2026-12-05-context-isolation-assessment.md。
+                contextIsolation: true,
                 nodeIntegration: true,
                 webSecurity: false,
                 sandbox: false,
@@ -462,6 +470,10 @@ class WindowManager implements IWindowManager {
             y: initPosition?.y,
             webPreferences: {
                 preload: MINIMODE_WINDOW_PRELOAD_WEBPACK_ENTRY,
+                // Electron 12+ 默认 contextIsolation:true；真机实测 main world 取不到
+                // require/process/module。显式写出来固化现状，防止升级后行为漂移，
+                // 详见 docs/superpowers/specs/2026-12-05-context-isolation-assessment.md。
+                contextIsolation: true,
                 nodeIntegration: true,
                 nodeIntegrationInWorker: true,
                 webSecurity: false,

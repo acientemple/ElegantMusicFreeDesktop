@@ -100,28 +100,35 @@ fetchGitHubReleases → 下载 zip → extractZip → locateAppRoot → 覆盖�
 
 ---
 
-### 2.2 【高】所有窗口关闭 Node 隔离与沙箱
+### 2.2 【高】窗口 Node 集成与隔离 —— ✅ 已评估并显式化（2026-12-05）
 
-**位置**：`src/main/window-manager/index.ts:130-137, 304-309, 451-456`；
+**位置**：`src/main/window-manager/index.ts`（主 / 歌词 / 迷你三窗口）。
 
-```ts
-webPreferences: {
-    nodeIntegration: true,
-    nodeIntegrationInWorker: true,
-    webSecurity: false,
-    sandbox: false,
-    webviewTag: true,
-}
-```
+**原分析订正**：原报告写「所有窗口关闭 Node 隔离与沙箱」「renderer 直接拿完整
+Node 权限，任何 XSS 都等价于本机代码执行」。2026-12-05 真机 CDP 实测（详见
+`docs/superpowers/specs/2026-12-05-context-isolation-assessment.md`）表明：
 
-**分析**：这是上游遗留设计——插件需要 `require()` 与本地文件能力，
-所以 renderer 直接拿完整 Node 权限。代价是：
-- 任何 XSS 都等价于本机代码执行
-- 插件与渲染进程无权限边界（插件由第三方编写）
+- Electron 12+ `contextIsolation` 默认 `true`，**三窗口已实际隔离**；main world 里
+  `require` / `process` / `module` / `Buffer` / `global` 全为 `undefined`，
+  而 11 个 `@shared/*` 桥接键正常可用。
+- preload 侧 35 处 `contextBridge.exposeInMainWorld`，renderer 侧 15 处
+  `window["@shared/xxx"]` 读取 —— 架构本就是隔离兼容的；可视化窗口以
+  `nodeIntegration:false + contextIsolation:true` 运行正常也印证了这点。
+- 「未显式声明」被误当成「关闭」，与上一轮修正的 `sandbox:true/false` 是同类误读。
 
-**建议**：完全隔离需要重构插件 API（工作量大），短期至少：
-- 对主窗口评估 `contextIsolation: true` 的可行性
-- 明确约束插件来源，只加载可信插件
+因此 P2「评估 contextIsolation 可行性」的前提不成立：**不需要迁移，需要的是
+显式化配置 + 收敛残余权限面**。本轮已在三窗口显式写 `contextIsolation: true`
+（值等于默认值，行为不变），防止 Electron 升级后行为漂移。
+
+**仍然成立的真实风险**（按优先级，不在本轮改动范围）：
+- `webSecurity: false` ×3：禁用同源策略，`file://` 页面可读任意远程 / 本地资源；
+  改 `true` 前须先列全跨域请求（插件 CDN、封面、音源、歌词）。
+- `nodeIntegrationInWorker: true` ×2、`sandbox: false`（全窗口，受
+  `@vercel/webpack-asset-relocator-loader` 注入 `__dirname` 阻塞，代码注释有完整记录）。
+- 插件由第三方编写，isolated world 仍具备能力 —— **只加载可信插件**这条建议继续有效。
+
+**后续路线**：见评估文档第 8 节分阶段表
+（`webSecurity` → `nodeIntegration` → `sandbox` → Electron 集成层测试）。
 
 ---
 
@@ -454,7 +461,7 @@ Electron 集成层（窗口真实创建、IPC 真实往返）仍只能靠冒烟�
 | P1 | 权限请求按类型/来源白名单 | 小 | 收敛插件权限面 | ✅ 已完成 2026-12-05 |
 | P1 | 歌单恢复输入校验 + 事务性 | 中 | 防止数据损坏 | ✅ 已完成 2026-12-05 |
 | P2 | 长生命周期监听器 dispose 契约 | 中 | 消除潜在累积 | ✅ 已完成 2026-12-05 |
-| P2 | 评估 contextIsolation 可行性 | 大 | 根本性安全提升 | 待办 |
+| P2 | 评估 contextIsolation 可行性 | 大 | 根本性安全提升 | ✅ 已评估并显式化 2026-12-05（结论：**已实际生效，无需迁移**；改为收敛残余权限面，见评估文档） |
 | P3 | 高风险模块补测试 | 中 | 长期质量 | ✅ 部分完成 2026-12-05（四个零覆盖模块已补，Electron 集成层未覆盖） |
 
 ---

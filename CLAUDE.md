@@ -158,10 +158,13 @@ webworker：`downloader`、`local_file_watcher`、`db`（`db` 是**孤儿 entry*
 
 preload 分两层：`src/preload/common-preload.ts`（i18n / global-context / themepack / app-config / utils /
 window-drag / window-resize，lrc 和 minimode 窗口也用）＋ 主窗口独有的 service-manager / plugin-manager /
-message-bus / short-cut。可视化窗口的 preload 单独写（`src/preload/visualization.ts`），是唯一
-`nodeIntegration: false` + `contextIsolation: true` 的渲染进程；但 `sandbox` 仍是 `false` ——
+message-bus / short-cut。可视化窗口的 preload 单独写（`src/preload/visualization.ts`），是**唯一显式声明
+并关闭 Node 集成**的窗口（`nodeIntegration: false` + `contextIsolation: true`）；主 / 歌词 / 迷你三窗口
+的 `contextIsolation` 同样是 `true`（Electron 12+ 默认值，2026-12-05 起也已显式写出），差别在
+`nodeIntegration: true` 与 `webSecurity: false`。所有窗口的 `sandbox` 仍是 `false` ——
 preload bundle 里被 `@vercel/webpack-asset-relocator-loader` 注入了 `__dirname`，沙箱化的 preload
-取不到 `__dirname` 会加载失败（窗口白屏），详见 `window-manager/index.ts` 创建可视化窗口处的注释。
+取不到 `__dirname` 会加载失败（窗口白屏），详见 `window-manager/index.ts` 创建可视化窗口处的注释
+与 `docs/superpowers/specs/2026-12-05-context-isolation-assessment.md`。
 
 ### 主进程侧
 
@@ -303,7 +306,8 @@ cheerio、crypto-js、axios、dayjs、big-integer、qs、he、webdav，外加 `m
   新增第 9 个效果只能改一个效果文件 + `effects/index.ts` 一行。
 - 主窗口侧的分析器在 `src/renderer/core/visualization/`（对数频段映射、节拍检测、主题色解析），
   是仓库里单测覆盖最完整的一块。
-- 窗口的渲染进程比主窗口更严格：`nodeIntegration: false` + `contextIsolation: true`，
+- 可视化窗口的渲染进程比主窗口更严格：`nodeIntegration: false` + 显式
+  `contextIsolation: true`（三窗口默认也已隔离，差别在 Node 集成与 `webSecurity: false`），
   为此单独写了 `src/preload/visualization.ts`（不含需要 Node 文件系统的模块）。
   **`sandbox` 只能保持 `false`**：preload bundle 被 asset-relocator 注入了 `__dirname`，
   沙箱化 preload 没有 `__dirname` 会白屏；真正修它要动 webpack.rules 排除 `.js`，
