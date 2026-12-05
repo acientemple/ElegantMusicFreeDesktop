@@ -382,7 +382,13 @@
   "music_sheet_like_view": {
     "play_all": "Play All",
     "add_to_sheet": "Add to Playlist",
-    "star": "Star"
+    "star": "Star",
+    "random_subset": "Random subset",
+    "subset_random": "Play {{size}} random tracks",
+    "subset_by_artist": "{{size}} tracks, spread by artist",
+    "subset_favorite": "{{size}} starred tracks",
+    "subset_empty": "No matching tracks in this list",
+    "subset_toast": "Playing {{count}} tracks"
   },
   "settings": {
     "choose_path": "Choose Path",
@@ -445,7 +451,8 @@
       "sleep_timer_off": "Off",
       "sleep_timer_duration": "Pause after a set time",
       "sleep_timer_end_of_queue": "Pause after current playlist",
-      "sleep_timer_minutes": "Duration (minutes)"
+      "sleep_timer_minutes": "Duration (minutes)",
+      "random_subset_size": "Random subset size (tracks)"
     },
     "download": {
       "download_folder": "Download Directory",

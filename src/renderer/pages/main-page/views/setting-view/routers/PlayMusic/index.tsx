@@ -9,6 +9,7 @@ import AppConfig from "@shared/app-config/renderer";
 import useAppConfig from "@/hooks/useAppConfig";
 import InputSettingItem from "../../components/InputSettingItem";
 import { clampMinutes, SleepTimerMode } from "@renderer/core/sleep-timer/pure";
+import { clampSubsetSize } from "@renderer/core/playlist-subset/pure";
 
 
 export default function PlayMusic() {
@@ -123,6 +124,20 @@ export default function PlayMusic() {
                     }}
                 ></InputSettingItem>
             ) : null}
+            <InputSettingItem
+                label={t("settings.play_music.random_subset_size")}
+                keyPath="playMusic.randomSubsetSize"
+                type="number"
+                width={120}
+                onChange={(event, value) => {
+                    // 钳制到 1–999；非法值回退默认 20。
+                    // preventDefault 后自己写数字，保证 config 类型正确。
+                    event.preventDefault();
+                    AppConfig.setConfig({
+                        "playMusic.randomSubsetSize": clampSubsetSize(value),
+                    });
+                }}
+            ></InputSettingItem>
         </div>
     );
 }

@@ -9,6 +9,7 @@ const _defaultAppConfig: IAppConfig =  {
     "playMusic.caseSensitiveInSearch": false,
     "playMusic.playError": "skip",
     "playMusic.whenDeviceRemoved": "play",
+    "playMusic.randomSubsetSize": 20,
     "sleepTimer.mode": "off",
     "sleepTimer.durationMinutes": 30,
     "normal.taskbarThumb": "window",

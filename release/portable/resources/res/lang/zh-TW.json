@@ -382,7 +382,13 @@
   "music_sheet_like_view": {
     "play_all": "播放全部",
     "add_to_sheet": "添加到歌單",
-    "star": "收藏"
+    "star": "收藏",
+    "random_subset": "隨機子集",
+    "subset_random": "隨機播放 {{size}} 首",
+    "subset_by_artist": "按歌手分散 {{size}} 首",
+    "subset_favorite": "僅收藏 {{size}} 首",
+    "subset_empty": "目前清單沒有可播放的歌曲",
+    "subset_toast": "已播放 {{count}} 首"
   },
   "settings": {
     "choose_path": "選擇路徑",
@@ -445,7 +451,8 @@
       "sleep_timer_off": "關閉",
       "sleep_timer_duration": "指定時長後暫停",
       "sleep_timer_end_of_queue": "播完當前歌單後暫停",
-      "sleep_timer_minutes": "時長（分鐘）"
+      "sleep_timer_minutes": "時長（分鐘）",
+      "random_subset_size": "隨機子集數量（首）"
     },
     "download": {
       "download_folder": "下載文件夾",

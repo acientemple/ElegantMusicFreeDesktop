@@ -16,6 +16,13 @@ import {
     getTrackableSheetId,
     markMusicOriginSheet,
 } from "@renderer/core/music-locate";
+import { showContextMenu } from "@/renderer/components/ContextMenu";
+import { toast } from "react-toastify";
+import { playSubset } from "@renderer/core/playlist-subset";
+import {
+    clampSubsetSize,
+    type SubsetStrategy,
+} from "@renderer/core/playlist-subset/pure";
 
 interface IProps {
     musicSheet: IMusic.IMusicSheetItem;
@@ -94,6 +101,80 @@ export default function Body(props: IProps) {
                     >
                         <SvgAsset iconName="play"></SvgAsset>
                         <span>{t("music_sheet_like_view.play_all")}</span>
+                    </div>
+                    <div
+                        role="button"
+                        data-type="normalButton"
+                        data-disabled={!(filterMusicList ?? musicList).length}
+                        className="random-subset option-button"
+                        title={t("music_sheet_like_view.random_subset")}
+                        onClick={(evt) => {
+                            // 抽样源取当前可见列表：搜索后点「随机子集」
+                            // 应基于搜索结果，而不是无视搜索框从全歌单抽。
+                            const source = filterMusicList ?? musicList;
+                            if (!source.length) {
+                                return;
+                            }
+                            const size = clampSubsetSize(
+                                AppConfig.getConfig(
+                                    "playMusic.randomSubsetSize",
+                                ),
+                            );
+                            const run = (strategy: SubsetStrategy) => {
+                                const count = playSubset(
+                                    source,
+                                    musicSheet,
+                                    strategy,
+                                );
+                                if (count === 0) {
+                                    toast.info(
+                                        t("music_sheet_like_view.subset_empty"),
+                                    );
+                                } else {
+                                    toast.success(
+                                        t(
+                                            "music_sheet_like_view.subset_toast",
+                                            { count },
+                                        ),
+                                    );
+                                }
+                            };
+                            showContextMenu({
+                                x: evt.clientX,
+                                y: evt.clientY,
+                                menuItems: [
+                                    {
+                                        icon: "shuffle",
+                                        title: t(
+                                            "music_sheet_like_view.subset_random",
+                                            { size },
+                                        ),
+                                        onClick: () => run("random"),
+                                    },
+                                    {
+                                        icon: "musical-note",
+                                        title: t(
+                                            "music_sheet_like_view.subset_by_artist",
+                                            { size },
+                                        ),
+                                        onClick: () => run("byArtist"),
+                                    },
+                                    {
+                                        icon: "heart",
+                                        title: t(
+                                            "music_sheet_like_view.subset_favorite",
+                                            { size },
+                                        ),
+                                        onClick: () => run("favorite"),
+                                    },
+                                ],
+                            });
+                        }}
+                    >
+                        <SvgAsset iconName="shuffle"></SvgAsset>
+                        <span>
+                            {t("music_sheet_like_view.random_subset")}
+                        </span>
                     </div>
                     <div
                         role="button"
