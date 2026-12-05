@@ -125,9 +125,9 @@ webPreferences: {
 
 ---
 
-### 2.3 【中】权限请求全部放行
+### 2.3 【中】权限请求全部放行 —— ✅ 已修复
 
-**位置**：`src/main/index.ts:189-195`
+**原位置**：`src/main/index.ts:189-195`
 
 ```ts
 session.defaultSession.setPermissionRequestHandler(
@@ -135,27 +135,102 @@ session.defaultSession.setPermissionRequestHandler(
 );
 ```
 
-**说明**：注释称「与 Electron 默认行为一致」。功能上是为了声音识别歌词
-调用麦克风。但当前实现是**所有权限、所有来源一律放行**——包括任意插件
-页面发起的定位、通知、媒体访问请求。
+**原问题**：注释称「与 Electron 默认行为一致」。功能上是为了声音识别歌词
+调用麦克风。但原实现是**所有权限、所有来源一律放行**——包括任意插件
+页面发起的定位、通知、摄像头、串口、USB、HID、屏幕捕获请求。
 
-**建议**：按 permission 类型与来源 origin 做白名单，至少麦克风单独放行。
+**修复方案**：新增 `src/main/permission/` 模块（沿用仓库的 pure 约定）：
+
+- `pure.ts` —— 权限判定纯逻辑（零依赖），24 项单测
+- `index.ts` —— 接到 Electron 的两个处理器上
+
+策略：**默认拒绝，白名单放行**。
+
+| 权限 | 判定 | 理由 |
+| --- | --- | --- |
+| `media` + `mediaType=audio` | ✅ 放行 | 音频识别歌词、卡拉OK的必需项 |
+| `media` + `mediaType=video` | ❌ 拒绝 | 应用没有任何用到摄像头的场景 |
+| 其它全部权限类型 | ❌ 拒绝 | 定位、通知、剪贴板、串口、USB、HID、屏幕捕获等一个都用不到 |
+| 子框架发起的请求 | ❌ 拒绝 | 界面都在主框架里，子框架只可能来自第三方内容 |
+| `isMainFrame` 缺失（undefined） | ❌ 拒绝 | 信息缺失按最坏情况处理 |
+
+**实现要点**：
+
+1. **两个处理器都设**。Electron 文档明确：多数 Web API 是**先做权限检查**，
+   检查被拒才发起请求。只设请求处理器会漏掉检查这一环。
+2. **两个 details 的字段不同**，照抄会踩坑：
+   - 检查处理器 `PermissionCheckHandlerHandlerDetails.mediaType` 是**单数**；
+   - 请求处理器 `PermissionRequestHandlerHandlerDetails.mediaTypes` 是**数组**。
+   数组里混入 `video` 时整体按 video 判定 —— 否则
+   `getUserMedia({audio: true, video: true})` 会绕过摄像头限制。
+3. **主框架判定收紧为 `isMainFrame !== true` 即拒绝**。写成
+   `=== false` 才拒绝的话，在 details 缺失（undefined）时会意外放行，
+   而「拿不到来源信息」恰恰是最需要拒绝的情况。
+
+**威胁模型修正（重要）**：原报告推测「插件通过 `Function()` 在渲染进程执行，
+能直接调 `navigator.mediaDevices.getUserMedia`」。核实后发现这不成立 ——
+插件由 `shared/plugin-manager/main/plugin.ts` 在**主进程**执行，
+拿不到渲染进程的 `navigator.mediaDevices`。主进程拥有完整 Node 权限，
+插件投毒的危害远不止麦克风，权限白名单只是纵深防御的一层，
+**不能当作对插件的隔离边界**。
+
+**遗留**：真正的隔离要靠 `contextIsolation` + 沙箱化渲染进程（见 2.2、3.x），
+不在本次范围。
 
 ---
 
-### 2.4 【中】歌单恢复无事务性 + 输入未校验
+### 2.4 【中】歌单恢复无事务性 + 输入未校验 —— ✅ 已修复
 
-**位置**：`src/renderer/core/backup-resume/index.ts`
+**原位置**：`src/renderer/core/backup-resume/index.ts`
 
-两个问题：
+**原问题**：
 
 1. **输入未校验**：`const allSheets = dataObj.musicSheets` 未检查存在性，
    导入格式错误的 JSON 会在 `for...of undefined` 抛错，且错误信息不友好。
-2. **非事务性**：`overwrite=true` 时先导入新歌单，最后才删旧歌单
-   （第 45-49 行）。若中途出错，用户可能得到新旧混合的歌单——
-   数据比操作前更乱，且无法回滚。
+2. **非事务性**：`overwrite=true` 时先导入新歌单，最后才删旧歌单。
+   若中途出错，用户可能得到新旧混合的歌单——数据比操作前更乱，且无法回滚。
 
-**建议**：导入前先完整校验数据结构；overwrite 采用「先备份→替换→失败回滚」。
+**修复方案**：新增 `src/renderer/core/backup-resume/pure.ts`（24 项单测），
+把恢复流程改成三段式：
+
+```
+校验 → 构建恢复计划 → 原子应用
+```
+
+1. **校验**：`parseBackupPayload` 检查 JSON 合法性、顶层结构、
+   `musicSheets` 是否数组、歌单项与 `musicList` 的类型。
+   不合法抛 `InvalidBackupPayloadError`，UI 层据此显示
+   「不是有效的歌单备份文件」，**一个字节都不写进数据库**。
+2. **恢复计划**：`buildResumePlan` 把备份换算成一份明确的计划 ——
+   要建哪些歌单、默认歌单（「我喜欢」）怎么处理、哪些歌曲是无效项。
+   无效歌曲（缺 `platform` 或 `id`）被剔除并计入 `droppedCount`。
+3. **原子应用**：新增 `backend.applyResumePlan`，两个后端各有实现 ——
+   - **桌面版（Dexie）**：整次恢复放进**单个事务**。Dexie 3.2.4 的嵌套事务
+     会复用父事务（同库 + 模式兼容 + 表集合被覆盖），所以中途失败时
+     内层写入也一并回滚。
+   - **网页版（服务端）**：用**补偿回滚** —— 每步成功就记下撤销动作，
+     失败时逆序执行。
+
+**顺带修掉的既有缺陷**（不做的话事务性等于白做）：
+
+`addMusicToSheet` / `removeSheet` / `clearSheet` 原本都用
+`catch { console.log(...) }` **吞掉错误**。事务内吞错的后果是
+**事务照常提交**，半恢复状态照样留下。
+
+现给这三个函数加 `options.strict`，事务内调用一律传 `strict: true`，
+错误必须冒泡出来触发回滚。默认行为不变（界面上的加歌失败仍然静默）。
+
+**验证**：
+
+- `npm test` 677 项全过（新增 46 项）
+- `npx tsc --noEmit` 无错误；`npx eslint ./src` 0 error
+- `npm run verify:conventions` 通过（两个新 pure 模块均被检查）
+- `npx electron-forge package` 打包通过，产物含新逻辑
+- **真机验证**（`scripts/verify-resume-transaction.mjs`，用 fake-indexeddb
+  提供真实 IndexedDB + 仓库同版本 Dexie 3.2.4）10 项全过：
+  - 正常恢复后歌单与歌曲正确落库
+  - **中途失败时整个事务回滚，不留半恢复状态**（表、歌曲、整体快照逐项比对）
+  - 嵌套事务确实复用父事务（这是事务性的前提，单独验证）
 
 ---
 
@@ -204,8 +279,8 @@ BrowserWindow），进程退出时自动释放，不算真正泄漏。但 `messa
 | 优先级 | 项 | 投入 | 收益 | 状态 |
 | --- | --- | --- | --- | --- |
 | P0 | 更新器加 SHA256 校验 | 小（半天） | 阻断供应链攻击 | ✅ 已完成 2026-12-05 |
-| P1 | 权限请求按类型/来源白名单 | 小 | 收敛插件权限面 | 待办 |
-| P1 | 歌单恢复输入校验 + 事务性 | 中 | 防止数据损坏 | 待办 |
+| P1 | 权限请求按类型/来源白名单 | 小 | 收敛插件权限面 | ✅ 已完成 2026-12-05 |
+| P1 | 歌单恢复输入校验 + 事务性 | 中 | 防止数据损坏 | ✅ 已完成 2026-12-05 |
 | P2 | 长生命周期监听器 dispose 契约 | 中 | 消除潜在累积 | 待办 |
 | P2 | 评估 contextIsolation 可行性 | 大 | 根本性安全提升 | 待办 |
 | P3 | 高风险模块补测试 | 中 | 长期质量 | 待办 |
@@ -218,3 +293,11 @@ BrowserWindow），进程退出时自动释放，不算真正泄漏。但 `messa
 「问题」指可改进点，不代表当前版本存在可被利用的漏洞。
 上游 MusicFree 的设计取舍（如 nodeIntegration）有其历史原因，
 本报告只评估其在本定制版使用场景下的风险。
+
+**已完成项的验证强度**（2026-12-05 补充）：
+
+| 项 | 验证方式 |
+| --- | --- |
+| P0 更新器 SHA256 校验 | 单元测试 + 真实 Release 的 `assets[].digest` 端到端查询验证；完整「下载 127MB → 哈希 → 比对」需在沙箱外跑 |
+| P1 权限白名单 | 单元测试（24 项）+ Electron 25 类型定义逐字段核对；真机行为需人工触发权限弹窗确认 |
+| P1 歌单恢复事务性 | 单元测试（24 项）+ **fake-indexeddb 提供真实 IndexedDB 的事务级验证**（10 项，含回滚逐项比对） |

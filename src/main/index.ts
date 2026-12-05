@@ -1,4 +1,4 @@
-import { app, BrowserWindow, globalShortcut, session } from "electron";
+import { app, BrowserWindow, globalShortcut } from "electron";
 import fs from "fs";
 import path from "path";
 import { setAutoFreeze } from "immer";
@@ -24,6 +24,7 @@ import shortCut from "@shared/short-cut/main";
 import voidCallback from "@/common/void-callback";
 import { applySmartProxy } from "./proxy-config/index.ts";
 import { startHealthProbe } from "./source-health/index.ts";
+import { setupPermissionHandlers } from "./permission/index.ts";
 
 // 开发调试：设 MUSICFREE_DEBUG_PORT=9223 可开启 CDP 远程调试端口
 if (process.env.MUSICFREE_DEBUG_PORT) {
@@ -133,7 +134,7 @@ app.whenReady().then(async () => {
     WindowDrag.setup();
     WindowResize.setup();
     VisualizationWindow.setup();
-    setupMediaPermission();
+    setupPermissionPolicy();
     shortCut.setup().then(voidCallback);
     logger.logPerf("Create Main Window");
     // Setup message bus & app state
@@ -183,15 +184,17 @@ app.whenReady().then(async () => {
 });
 
 /**
- * 声音识别歌词需要调用麦克风。这里显式接管权限请求并全部放行，
- * 与 Electron 未设置处理器时的默认行为保持一致
+ * 权限策略：默认拒绝，只放行主框架的麦克风权限。
+ *
+ * 原来的实现是 `setPermissionRequestHandler((_wc, _p, cb) => cb(true))`，
+ * 对所有权限、所有来源一律放行。麦克风确实是音频识别歌词与
+ * 卡拉OK的必需项，但摄像头、定位、通知、剪贴板、串口、USB、HID、
+ * 屏幕捕获这些本应用一个都用不到，不该无条件开放。
+ *
+ * 详见 src/main/permission/pure.ts 的策略说明。
  */
-function setupMediaPermission() {
-    session.defaultSession.setPermissionRequestHandler(
-        (_webContents, _permission, callback) => {
-            callback(true);
-        },
-    );
+function setupPermissionPolicy() {
+    setupPermissionHandlers();
 }
 
 async function bootstrap() {

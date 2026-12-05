@@ -167,9 +167,13 @@ export async function updateSheet(
 /**
  * 移除歌单
  * @param sheetId 歌单ID
+ * @param options.strict 出错时是否把异常抛出去（事务内必须传 true）
  * @returns 删除后的ID
  */
-export async function removeSheet(sheetId: string) {
+export async function removeSheet(
+    sheetId: string,
+    options?: { strict?: boolean },
+) {
     try {
         if (sheetId === defaultSheet.id) {
             // 默认歌单不可删除
@@ -193,15 +197,22 @@ export async function removeSheet(sheetId: string) {
         return musicSheets;
     } catch (e) {
         console.log(e);
+        if (options?.strict) {
+            throw e;
+        }
     }
 }
 
 /**
  * 清空所有音乐
  * @param sheetId 歌单ID
+ * @param options.strict 出错时是否把异常抛出去（事务内必须传 true）
  * @returns 删除后的ID
  */
-export async function clearSheet(sheetId: string) {
+export async function clearSheet(
+    sheetId: string,
+    options?: { strict?: boolean },
+) {
     try {
         await musicSheetDB.transaction(
             "readwrite",
@@ -219,7 +230,150 @@ export async function clearSheet(sheetId: string) {
         return [...musicSheets];
     } catch (e) {
         console.log(e);
+        if (options?.strict) {
+            throw e;
+        }
     }
+}
+
+/**
+ * 把备份里的歌曲条目补成完整的 IMusicItem。
+ *
+ * 备份文件里的歌曲可能只有 platform 与 id（导出会剔除内部字段），
+ * 缺 artist / title 时补空串 —— 播放时这些字段会从音源侧重新拉取。
+ */
+function toMusicItems(
+    items: Array<{ platform: string; id: string; [k: string]: any }>,
+): IMusic.IMusicItem[] {
+    return items.map((item) => ({
+        artist: "",
+        title: "",
+        ...item,
+    })) as IMusic.IMusicItem[];
+}
+
+/**
+ * 原子地应用一份歌单恢复计划。
+ *
+ * 为什么要单独一个接口，而不是让上层依次调 addSheet / addMusicToSheet：
+ *   那条路每一步各自开一个事务，中途任何一步失败都会留下
+ *   **半恢复状态** —— 前几张歌单已经建好、后几张没建，
+ *   默认歌单可能已经被清空但新歌单还没填上。
+ *
+ * 这里把整次恢复放进**同一个 Dexie 事务**：
+ *   - 任一步抛错 → 整个事务回滚，数据库保持原样；
+ *   - 事务内的嵌套事务（addMusicToSheet 等）会复用父事务，
+ *     所以中途失败不会只回滚一半。
+ *
+ * @param plan 恢复计划
+ * @param options.overwrite 是否清空现有歌单
+ * @returns 新建的歌单 id 列表
+ */
+export async function applyResumePlan(
+    plan: {
+        sheets: Array<{
+            title: string;
+            musicList: Array<{ platform: string; id: string; [k: string]: any }>;
+        }>;
+        defaultSheet: {
+            musicList: Array<{ platform: string; id: string; [k: string]: any }>;
+        } | null;
+    },
+    options?: { overwrite?: boolean },
+) {
+    const overwrite = !!options?.overwrite;
+    const createdIds: string[] = [];
+
+    await musicSheetDB.transaction(
+        "rw",
+        musicSheetDB.sheets,
+        musicSheetDB.musicStore,
+        async () => {
+            // 1. 记录覆写前的歌单，留作回滚参考
+            const previousSheets = [...musicSheets];
+
+            try {
+                // 2. 先建新歌单（事务内）
+                const newSheetIds: string[] = [];
+                for (const sheet of plan.sheets) {
+                    const id = nanoid();
+                    const newSheet: IMusic.IDBMusicSheetItem = {
+                        id,
+                        title: sheet.title,
+                        createAt: Date.now(),
+                        platform: localPluginName,
+                        musicList: [],
+                        $$sortIndex:
+                            musicSheets[musicSheets.length - 1]?.$$sortIndex + 1,
+                    } as IMusic.IDBMusicSheetItem;
+                    await musicSheetDB.sheets.put(newSheet);
+                    musicSheets = [...musicSheets, newSheet];
+                    newSheetIds.push(id);
+                    createdIds.push(id);
+                }
+
+                // 3. 默认歌单：覆写时先清空
+                if (plan.defaultSheet) {
+                    if (overwrite) {
+                        const fav = musicSheets.find(
+                            (item) => item.id === defaultSheet.id,
+                        );
+                        if (fav) {
+                            await removeMusicFromSheet(
+                                fav.musicList ?? ([] as any),
+                                defaultSheet.id,
+                            );
+                            fav.musicList = [];
+                        }
+                    }
+                    if (plan.defaultSheet.musicList.length > 0) {
+                        await addMusicToSheet(
+                            toMusicItems(plan.defaultSheet.musicList),
+                            defaultSheet.id,
+                            { strict: true },
+                        );
+                    }
+                }
+
+                // 4. 给新歌单填歌曲
+                for (let i = 0; i < plan.sheets.length; i++) {
+                    const musicList = plan.sheets[i].musicList;
+                    if (!musicList.length) {
+                        continue;
+                    }
+                    await addMusicToSheet(
+                        toMusicItems(musicList),
+                        newSheetIds[i],
+                        { strict: true },
+                    );
+                }
+
+                // 5. 覆写：删掉旧歌单（默认歌单不可删）
+                if (overwrite) {
+                    for (const sheet of previousSheets) {
+                        if (sheet.id === defaultSheet.id) {
+                            continue;
+                        }
+                        await removeSheet(sheet.id, { strict: true });
+                    }
+                }
+            } catch (e) {
+                // 事务会回滚数据库，但内存缓存不会被回滚，
+                // 这里手工恢复到事务开始前的状态。
+                musicSheets = previousSheets;
+                favoriteMusicListIds.clear();
+                for (const sheet of musicSheets) {
+                    (sheet.musicList ?? []).forEach((mi) => {
+                        favoriteMusicListIds.add(getMediaPrimaryKey(mi));
+                    });
+                }
+                createdIds.length = 0;
+                throw e;
+            }
+        },
+    );
+
+    return createdIds;
 }
 
 /**
@@ -259,11 +413,16 @@ export async function setStarredMusicSheets(sheets: IMedia.IMediaBase[]) {
  * 添加歌曲到歌单
  * @param musicItems
  * @param sheetId
+ * @param options.strict 出错时是否把异常抛出去。
+ *   默认 false（沿用历史行为，界面上加歌失败时静默）。
+ *   但备份恢复这类需要保证一致性的流程必须传 true ——
+ *   事务内如果吞掉错误，事务会照常提交，留下半恢复状态。
  * @returns
  */
 export async function addMusicToSheet(
     musicItems: IMusic.IMusicItem | IMusic.IMusicItem[],
     sheetId: string,
+    options?: { strict?: boolean },
 ) {
     const _musicItems = Array.isArray(musicItems) ? musicItems : [musicItems];
     try {
@@ -330,8 +489,11 @@ export async function addMusicToSheet(
         }
 
         return musicSheets;
-    } catch {
+    } catch (e) {
         console.log("error!!");
+        if (options?.strict) {
+            throw e;
+        }
     }
 }
 

@@ -5,6 +5,7 @@ import RadioGroupSettingItem from "../../components/RadioGroupSettingItem";
 import InputSettingItem from "../../components/InputSettingItem";
 import { AuthType, createClient } from "webdav";
 import BackupResume from "@/renderer/core/backup-resume";
+import { InvalidBackupPayloadError } from "@/renderer/core/backup-resume/pure";
 import { useTranslation } from "react-i18next";
 import AppConfig from "@shared/app-config/renderer";
 import { dialogUtil, fsUtil } from "@shared/utils/renderer";
@@ -98,6 +99,11 @@ export default function Backup() {
                 toast.error(t("settings.backup.webdav_data_not_complete"));
             }
         } catch (e) {
+            if (e instanceof InvalidBackupPayloadError) {
+                // 备份文件结构不对 —— 现有歌单一个都没动
+                toast.error(t("side_bar.import_sheet_invalid"));
+                return;
+            }
             toast.error(
                 t("settings.backup.resume_fail", {
                     reason: e?.message,

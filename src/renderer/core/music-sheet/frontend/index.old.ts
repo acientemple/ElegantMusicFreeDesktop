@@ -34,14 +34,54 @@ export async function setupMusicSheets() {
 /**
  * 新建歌单
  * @param sheetName 歌单名
+ * @param options.throwOnError 出错时是否把异常抛出去。
+ *   默认 false（沿用历史行为，界面上的「新建歌单」失败时静默），
+ *   但备份恢复这类需要保证一致性的流程必须传 true ——
+ *   否则失败被吞掉，调用方以为成功，留下半恢复状态。
  * @returns 新建的歌单信息
  */
-export async function addSheet(sheetName: string) {
+export async function addSheet(
+    sheetName: string,
+    options?: { throwOnError?: boolean },
+) {
     try {
         const newSheetDetail = await backend.addSheet(sheetName);
         musicSheetsStore.setValue(backend.getAllSheets());
         return newSheetDetail;
-    } catch {}
+    } catch (e) {
+        if (options?.throwOnError) {
+            throw e;
+        }
+    }
+}
+
+/**
+ * 原子地应用一份歌单恢复计划。
+ *
+ * 与逐条调 addSheet / addMusicToSheet 的区别：整次恢复放进**一个事务**
+ * （桌面版是 Dexie 事务，Web 版是服务端补偿回滚），
+ * 中途失败不会留下半恢复状态。
+ *
+ * @param plan 恢复计划
+ * @param options.overwrite 是否清空现有歌单
+ * @returns 新建的歌单 id 列表
+ */
+export async function applyResumePlan(
+    plan: {
+        sheets: Array<{
+            title: string;
+            musicList: Array<{ platform: string; id: string; [k: string]: any }>;
+        }>;
+        defaultSheet: {
+            musicList: Array<{ platform: string; id: string; [k: string]: any }>;
+        } | null;
+    },
+    options?: { overwrite?: boolean },
+) {
+    const createdIds = await backend.applyResumePlan(plan, options);
+    musicSheetsStore.setValue(backend.getAllSheets());
+    refetchSheetDetail(defaultSheet.id);
+    return createdIds;
 }
 
 /**

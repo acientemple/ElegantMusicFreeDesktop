@@ -17,6 +17,7 @@ import {
     buildSheetBackupJson,
 } from "@/renderer/core/music-sheet/common/export-util";
 import BackupResume from "@/renderer/core/backup-resume";
+import { InvalidBackupPayloadError } from "@/renderer/core/backup-resume/pure";
 import {
     InvalidSheetBackupError,
     parseSheetBackupJson,
@@ -204,7 +205,10 @@ export default function MySheets() {
             await BackupResume.resume({ musicSheets: sheets }, false);
             toast.success(t("side_bar.import_sheet_success"));
         } catch (e) {
-            if (e instanceof InvalidSheetBackupError) {
+            if (
+                e instanceof InvalidSheetBackupError ||
+                e instanceof InvalidBackupPayloadError
+            ) {
                 toast.error(t("side_bar.import_sheet_invalid"));
                 return;
             }

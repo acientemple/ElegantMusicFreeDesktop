@@ -226,6 +226,141 @@ export async function clearSheet(sheetId: string) {
 }
 
 /**
+ * 原子地应用一份歌单恢复计划。
+ *
+ * 服务端没有本地事务可用，这里用**补偿回滚**达到同样的语义：
+ *   - 先记录每个受影响歌单的旧内容；
+ *   - 逐步执行，每一步成功就记下「怎么撤销」；
+ *   - 任一步失败 → 按相反顺序撤销已完成的步骤；
+ *   - 全部成功 → 提交。
+ *
+ * 与 dexie 版的差别：dexie 靠数据库事务回滚，这里靠逐条补偿。
+ * 语义目标一致 —— 失败后不能留下半恢复状态。
+ *
+ * @param plan 恢复计划
+ * @param options.overwrite 是否清空现有歌单
+ * @returns 新建的歌单 id 列表
+ */
+export async function applyResumePlan(
+    plan: {
+        sheets: Array<{
+            title: string;
+            musicList: Array<{ platform: string; id: string; [k: string]: any }>;
+        }>;
+        defaultSheet: {
+            musicList: Array<{ platform: string; id: string; [k: string]: any }>;
+        } | null;
+    },
+    options?: { overwrite?: boolean },
+) {
+    const overwrite = !!options?.overwrite;
+    const createdIds: string[] = [];
+    /** 撤销动作，逆序执行 */
+    const undoStack: Array<() => Promise<void>> = [];
+    /** 覆写前的歌单快照，用于失败时恢复内存缓存 */
+    let previousSheets: IMusic.IDBMusicSheetItem[] = [];
+
+    try {
+        // 1. 记录覆写前的歌单，留作回滚参考
+        previousSheets = musicSheets.map((it) => ({
+            ...it,
+            musicList: [...(it.musicList ?? [])],
+        }));
+
+        // 2. 先建新歌单
+        for (const sheet of plan.sheets) {
+            const wire = await postJson<IWireSheet>("/api/library/sheets", {
+                title: sheet.title,
+            });
+            const newSheet = fromWireSheet(wire);
+            musicSheets = [...musicSheets, newSheet];
+            createdIds.push(newSheet.id);
+            undoStack.push(async () => {
+                await deleteJson(sheetPath(newSheet.id));
+            });
+        }
+
+        // 3. 默认歌单：覆写时先清空
+        if (plan.defaultSheet) {
+            if (overwrite) {
+                const fav = musicSheets.find((it) => it.id === defaultSheet.id);
+                const favOldList = [...(fav?.musicList ?? [])];
+                await postJson(sheetPath(defaultSheet.id, "/clear"));
+                musicSheets = musicSheets.map((it) =>
+                    it.id === defaultSheet.id
+                        ? { ...it, musicList: [] }
+                        : it,
+                );
+                undoStack.push(async () => {
+                    // 清空不可逆，只能把原来的歌加回去
+                    if (favOldList.length > 0) {
+                        await postJson(sheetPath(defaultSheet.id, "/music"), {
+                            musicList: favOldList.map((it) => ({
+                                platform: it.platform,
+                                id: it.id,
+                            })),
+                        });
+                    }
+                });
+            }
+            if (plan.defaultSheet.musicList.length > 0) {
+                await postJson(sheetPath(defaultSheet.id, "/music"), {
+                    musicList: plan.defaultSheet.musicList.map((it) => ({
+                        platform: it.platform,
+                        id: it.id,
+                    })),
+                });
+            }
+        }
+
+        // 4. 给新歌单填歌曲
+        for (let i = 0; i < plan.sheets.length; i++) {
+            const musicList = plan.sheets[i].musicList;
+            if (!musicList.length) {
+                continue;
+            }
+            await postJson(sheetPath(createdIds[i], "/music"), {
+                musicList: musicList.map((it) => ({
+                    platform: it.platform,
+                    id: it.id,
+                })),
+            });
+        }
+
+        // 5. 覆写：删掉旧歌单（默认歌单不可删）
+        if (overwrite) {
+            for (const sheet of previousSheets) {
+                if (sheet.id === defaultSheet.id) {
+                    continue;
+                }
+                await deleteJson(sheetPath(sheet.id));
+                musicSheets = musicSheets.filter((it) => it.id !== sheet.id);
+            }
+        }
+    } catch (e) {
+        // 回滚：逆序撤销已完成的步骤
+        for (const undo of undoStack.reverse()) {
+            try {
+                await undo();
+            } catch (undoError) {
+                console.log("回滚失败", undoError);
+            }
+        }
+        // 内存缓存恢复到事务开始前的状态
+        musicSheets = previousSheets;
+        favoriteMusicListIds.clear();
+        for (const sheet of musicSheets) {
+            (sheet.musicList ?? []).forEach((mi) => {
+                favoriteMusicListIds.add(getMediaPrimaryKey(mi));
+            });
+        }
+        throw e;
+    }
+
+    return createdIds;
+}
+
+/**
  * 收藏歌单
  */
 export async function starMusicSheet(sheet: IMedia.IMediaBase) {
