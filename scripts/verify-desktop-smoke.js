@@ -13,7 +13,11 @@
  *   MUSICFREE_APP_PATH    要测的应用路径（默认 release/portable/MusicFree.exe）
  */
 
-const { spawn } = require("node:child_process");
+// 本文件由 Node 直接执行（`npm run verify:desktop`），是 CommonJS 脚本；
+// require 是有意为之，不是 TypeScript 模块里的误用。
+/* eslint-disable @typescript-eslint/no-require-imports */
+
+const { spawn, execSync } = require("node:child_process");
 const http = require("node:http");
 const path = require("node:path");
 const fs = require("node:fs");
@@ -166,9 +170,16 @@ async function main() {
         console.log("  应用已在运行，直接接入");
     } catch {
         console.log("  应用未运行，正在启动…");
+        // Electron 系 IDE 会把 ELECTRON_RUN_AS_NODE=1 注入所有子进程环境。
+        // 便携版 MusicFree.exe 一旦继承它就会退化成纯 Node 运行：不创建窗口、
+        // 不开 CDP，且没有脚本参数时直接 exit(0)、零输出 —— 表现和「无 GUI
+        // 会话 / 启动即崩」几乎一样，曾据此误判为本机环境限制。
+        // 启动前显式剔除，保证走真正的 Electron GUI 入口。
+        const appEnv = { ...process.env, MUSICFREE_DEBUG_PORT: debugPort };
+        delete appEnv.ELECTRON_RUN_AS_NODE;
         child = spawn(appPath, [], {
             cwd: path.dirname(appPath),
-            env: { ...process.env, MUSICFREE_DEBUG_PORT: debugPort },
+            env: appEnv,
             detached: false,
             stdio: "ignore",
         });
@@ -283,7 +294,23 @@ async function main() {
         }
     } finally {
         ws.close();
-        if (child) child.kill();
+        if (child) {
+            // Electron 是多进程：只 kill 主进程会留下渲染 / GPU 孤儿进程，
+            // 它们继续持有单实例锁却不监听 CDP —— 下一次运行新实例撞锁
+            // 直接 exit(0)，旧孤儿又没端口，表现就是偶发 ECONNREFUSED。
+            // Windows 上用 taskkill /T 连整棵进程树一起收掉。
+            if (process.platform === "win32") {
+                try {
+                    execSync(`taskkill /PID ${child.pid} /T /F`, {
+                        stdio: "ignore",
+                    });
+                } catch {
+                    // 进程可能已经自行退出，忽略即可
+                }
+            } else {
+                child.kill();
+            }
+        }
     }
 
     const failed = results.filter((r) => !r.ok);
