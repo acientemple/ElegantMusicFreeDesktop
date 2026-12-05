@@ -197,7 +197,8 @@
     "play": "播放",
     "pause": "暫停",
     "karaoke": "唱卡拉OK",
-    "visualization": "可視化"
+    "visualization": "可視化",
+    "sleep_timer": "睡眠定時"
   },
   "music_detail": {
     "search_lyric": "搜尋歌詞",
@@ -439,7 +440,12 @@
       "replace_playlist_with_musiclist": "用當前歌單替換播放清單",
       "audio_output_device": "音頻輸出設備",
       "when_device_removed": "當音頻裝置被移除時",
-      "continue_playing": "繼續播放"
+      "continue_playing": "繼續播放",
+      "sleep_timer": "睡眠定時",
+      "sleep_timer_off": "關閉",
+      "sleep_timer_duration": "指定時長後暫停",
+      "sleep_timer_end_of_queue": "播完當前歌單後暫停",
+      "sleep_timer_minutes": "時長（分鐘）"
     },
     "download": {
       "download_folder": "下載文件夾",

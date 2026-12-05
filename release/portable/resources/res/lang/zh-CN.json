@@ -197,7 +197,8 @@
     "play": "播放",
     "pause": "暂停",
     "karaoke": "唱卡拉OK",
-    "visualization": "可视化"
+    "visualization": "可视化",
+    "sleep_timer": "睡眠定时"
   },
   "music_detail": {
     "search_lyric": "搜索歌词",
@@ -439,7 +440,12 @@
       "replace_playlist_with_musiclist": "使用当前音乐列表替换播放队列",
       "audio_output_device": "音频输出设备",
       "when_device_removed": "音频设备移除时",
-      "continue_playing": "继续播放"
+      "continue_playing": "继续播放",
+      "sleep_timer": "睡眠定时",
+      "sleep_timer_off": "关闭",
+      "sleep_timer_duration": "指定时长后暂停",
+      "sleep_timer_end_of_queue": "播完当前歌单后暂停",
+      "sleep_timer_minutes": "时长（分钟）"
     },
     "download": {
       "download_folder": "下载目录",

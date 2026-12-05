@@ -197,7 +197,8 @@
     "play": "Play",
     "pause": "Pause",
     "karaoke": "Karaoke",
-    "visualization": "Visualization"
+    "visualization": "Visualization",
+    "sleep_timer": "Sleep timer"
   },
   "music_detail": {
     "search_lyric": "Search Lyric",
@@ -439,7 +440,12 @@
       "replace_playlist_with_musiclist": "Replace playback queue with current music list",
       "audio_output_device": "Audio output device",
       "when_device_removed": "When device is removed",
-      "continue_playing": "Continue playing"
+      "continue_playing": "Continue playing",
+      "sleep_timer": "Sleep timer",
+      "sleep_timer_off": "Off",
+      "sleep_timer_duration": "Pause after a set time",
+      "sleep_timer_end_of_queue": "Pause after current playlist",
+      "sleep_timer_minutes": "Duration (minutes)"
     },
     "download": {
       "download_folder": "Download Directory",

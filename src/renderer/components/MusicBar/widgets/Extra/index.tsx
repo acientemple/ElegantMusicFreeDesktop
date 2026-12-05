@@ -19,6 +19,11 @@ import { musicDetailShownStore } from "@renderer/components/MusicDetail/store";
 import { isWeb } from "@/renderer/utils/is-web";
 import { setVisualizationOverlayVisible } from "@renderer/core/visualization/overlay-store";
 import { audioAnalyzer } from "@renderer/core/visualization";
+import {
+    cycleSleepTimer,
+    getSleepTimerTitle,
+    useSleepTimer,
+} from "@renderer/core/sleep-timer";
 
 export default function Extra() {
     const repeatMode = useRepeatMode();
@@ -38,6 +43,7 @@ export default function Extra() {
              * 两种形态都由这个按钮控制，所以两端都显示。
              */}
             <VisualizationBtn></VisualizationBtn>
+            <SleepTimerBtn></SleepTimerBtn>
             <div
                 className="extra-btn"
                 data-role="repeat"
@@ -368,6 +374,29 @@ function KaraokeBtn() {
             }}
         >
             <SvgAsset iconName="microphone" title={t("music_bar.karaoke")}></SvgAsset>
+        </div>
+    );
+}
+
+function SleepTimerBtn() {
+    const { t } = useTranslation();
+    const timer = useSleepTimer();
+    const enabled = timer.mode !== "off";
+
+    return (
+        <div
+            className={classNames({
+                "extra-btn": true,
+                highlight: enabled,
+            })}
+            data-role="sleep-timer"
+            role="button"
+            title={getSleepTimerTitle(t)}
+            onClick={() => {
+                cycleSleepTimer();
+            }}
+        >
+            <SvgAsset iconName="clock" title={t("music_bar.sleep_timer")}></SvgAsset>
         </div>
     );
 }

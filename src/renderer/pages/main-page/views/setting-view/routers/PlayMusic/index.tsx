@@ -6,11 +6,15 @@ import ListBoxSettingItem from "../../components/ListBoxSettingItem";
 import trackPlayer from "@renderer/core/track-player";
 import { useTranslation } from "react-i18next";
 import AppConfig from "@shared/app-config/renderer";
+import useAppConfig from "@/hooks/useAppConfig";
+import InputSettingItem from "../../components/InputSettingItem";
+import { clampMinutes, SleepTimerMode } from "@renderer/core/sleep-timer/pure";
 
 
 export default function PlayMusic() {
     const audioDevices = useOutputAudioDevices();
     const { t } = useTranslation();
+    const sleepTimerMode = useAppConfig("sleepTimer.mode");
 
     return (
         <div className="setting-view--play-music-container">
@@ -89,6 +93,36 @@ export default function PlayMusic() {
                 }}
                 options={["pause", "play"]}
             ></RadioGroupSettingItem>
+            <RadioGroupSettingItem
+                label={t("settings.play_music.sleep_timer")}
+                keyPath="sleepTimer.mode"
+                options={["off", "duration", "endOfQueue"] as SleepTimerMode[]}
+                renderItem={it => {
+                    if (it === "off") {
+                        return t("settings.play_music.sleep_timer_off");
+                    } else if (it === "duration") {
+                        return t("settings.play_music.sleep_timer_duration");
+                    } else {
+                        return t("settings.play_music.sleep_timer_end_of_queue");
+                    }
+                }}
+            ></RadioGroupSettingItem>
+            {sleepTimerMode === "duration" ? (
+                <InputSettingItem
+                    label={t("settings.play_music.sleep_timer_minutes")}
+                    keyPath="sleepTimer.durationMinutes"
+                    type="number"
+                    width={120}
+                    onChange={(event, value) => {
+                        // 钳制到 1–600；非法值回退默认。InputSettingItem 原生会写字符串，
+                        // 这里 preventDefault 后自己写数字，保证 config 类型正确。
+                        event.preventDefault();
+                        AppConfig.setConfig({
+                            "sleepTimer.durationMinutes": clampMinutes(value),
+                        });
+                    }}
+                ></InputSettingItem>
+            ) : null}
         </div>
     );
 }

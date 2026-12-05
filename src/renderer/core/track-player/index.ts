@@ -97,6 +97,21 @@ export interface InternalPlayerEvents {
     [PlayerEvents.StateChanged]: (state: PlayerState) => void;
 }
 
+/**
+ * 自动切歌拦截钩子。
+ *
+ * 供「播完歌单后暂停」这类调度需求使用：返回 true 表示钩子已处理，
+ * 播放器不再自动 skipToNext。默认不注入，行为与原先逐字一致。
+ *
+ * 只作用于切歌调度，**不进入音频处理路径**（不加 crossOrigin、
+ * 不动 captureStream、不动「全局音量 × 本地增益」模型）。
+ */
+export type AutoNextInterceptor = (info: {
+    currentIndex: number;
+    queueLength: number;
+    repeatMode: RepeatMode;
+}) => boolean;
+
 interface IPlayOptions {
     refreshSource?: boolean;
     restartOnSameMedia?: boolean;
@@ -213,11 +228,18 @@ class TrackPlayer {
     private triedFallbackItems = new Set<string>();
 
     private ee: EventEmitter<InternalPlayerEvents>;
+    /** 自动切歌拦截钩子；见 AutoNextInterceptor。默认 null */
+    private autoNextInterceptor: AutoNextInterceptor | null = null;
 
     constructor() {
         this.indexMap = createIndexMap();
         this.ee = new EventEmitter();
         this.audioController = new AudioController();
+    }
+
+    /** 注册自动切歌拦截钩子；传 null 撤销 */
+    public setAutoNextInterceptor(interceptor: AutoNextInterceptor | null) {
+        this.autoNextInterceptor = interceptor;
     }
 
     on<T extends keyof InternalPlayerEvents>(event: T, callback: InternalPlayerEvents[T]) {
@@ -281,7 +303,16 @@ class TrackPlayer {
             switch (this.repeatMode) {
                 case RepeatMode.Queue:
                 case RepeatMode.Shuffle: {
-                    this.skipToNext();
+                    // 调度钩子：让「播完歌单后暂停」等需求拦截自动切歌。
+                    // 未注入时短路求值，行为与原先完全一致。
+                    const intercepted = this.autoNextInterceptor?.({
+                        currentIndex: this.currentIndex,
+                        queueLength: this.musicQueue.length,
+                        repeatMode: this.repeatMode,
+                    });
+                    if (!intercepted) {
+                        this.skipToNext();
+                    }
                     break;
                 }
                 case RepeatMode.Loop: {

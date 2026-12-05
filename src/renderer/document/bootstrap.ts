@@ -20,6 +20,7 @@ import { pushLibraryToWebServer } from "@renderer/core/web-sync";
 import { setupWebRelay } from "@renderer/core/web-relay";
 import { setupCommandAndEvents } from "./commands";
 import { applyWindowTitle } from "@renderer/core/window-title";
+import { setupSleepTimer } from "@renderer/core/sleep-timer";
 
 setAutoFreeze(false);
 
@@ -42,6 +43,8 @@ export default async function () {
     clearDefaultBehavior();
     setupCommandAndEvents();
     setupDeviceChange();
+    // 睡眠定时：注册自动切歌拦截钩子 + 配置监听（倒计时在内存，重启不续跑）
+    setupSleepTimer();
     localMusic.setupLocalMusic();
     await Downloader.setupDownloader();
     setupRecentlyPlaylist();

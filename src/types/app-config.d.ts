@@ -26,6 +26,10 @@ interface _IAppConfig {
     "playMusic.audioOutputDevice": MediaDeviceInfo | null;
     /** 设备变化时 */
     "playMusic.whenDeviceRemoved": "pause" | "play";
+    /** 睡眠定时模式（倒计时在内存，重启不续跑） */
+    "sleepTimer.mode": "off" | "duration" | "endOfQueue";
+    /** 睡眠定时「指定时长」的分钟数，1–600 */
+    "sleepTimer.durationMinutes": number;
 
     /** [darwin only] 显示状态栏歌词 */
     "lyric.enableStatusBarLyric": boolean;
