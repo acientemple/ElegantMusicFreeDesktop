@@ -153,3 +153,8 @@ src/main/native_modules/**/obj/
 src/main/native_modules/**/build/
 src/main/native_modules/**/*.tlog/
 src/main/native_modules/**/*.recipe
+
+# WorkBuddy 工作记忆（AI 助手的跨会话工作日志）。
+# 这些文件记录的是本机开发过程，含本机绝对路径与中间产物路径，
+# 不属于项目代码，入库会造成隐私泄露。
+.workbuddy/
