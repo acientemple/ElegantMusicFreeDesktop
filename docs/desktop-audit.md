@@ -299,7 +299,30 @@ BrowserWindow），进程退出时自动释放，不算真正泄漏。但 `messa
   验证 7 项全过 —— 重复注册不累积、off 后不再触发、off 只影响指定回调、
   重复 off 安全、off 未注册的不误伤已注册的、两个包装函数不自递归。
 
-**仍未覆盖**：`contextIsolation` 相关的隔离（见 3.x）不在本次范围。
+**2026-12-05 补测（#51 收口）**：上面的验证有个缺口 —— 15 项单测测的是
+`command-subscription/pure.ts` 的**登记表纯逻辑**，`verify:dispose-contract`
+测的是 **Web 版** messageBus，而桌面端三处修过的**真实实现**
+（桌面 preload `onCommand/offCommand`、主进程 `setup()` 幂等 / `destroy()` /
+`offAppStateChange`、扩展 preload `pingTimer` 清理）一直没有单测覆盖。
+
+新增 `src/shared/message-bus/dispose-contract.test.ts`（15 项行为单测），
+用 Node 22 `module.registerHooks` 把 `electron` 与纯类型模块替换成轻量 stub，
+**直接 import 真实实现**跑断言 —— 不复制判定逻辑、不改一行生产代码
+（钩子只在该测试文件的独立进程内生效，不污染其它测试）。覆盖：
+
+| 实现 | 断言点 |
+| --- | --- |
+| 桌面 preload | 同回调重复注册只留一份、off 后不再触发、off 只影响指定回调、off 未注册的不误伤、重复 off 安全且可重新注册、命令名隔离、data/from 透传（7 项） |
+| 主进程 messageBus | 重复 setup 不累积 WindowCreated / ipcMain 监听、destroy 幂等且拆除后无残留、offAppStateChange 生效、重复 setup 后状态变更仍只处理一次、单条 teardown 抛错不影响其余拆除（6 项） |
+| 扩展 preload | 第二次 `port` 事件先清旧定时器并关旧端口、收到 ping 停掉 pingTimer 且 flush 缓存消息（2 项） |
+
+**本轮校验**：`npm test` **870 项全过**（845 + 本轮新增 25）、
+`npx tsc --noEmit` 0 错、`npx eslint ./src` 0 error、
+`npm run verify:conventions` 通过（pure 模块 54 个）、
+`npm run verify:dispose-contract` 7 项仍全过。
+
+**仍未覆盖**：`contextIsolation` 相关的隔离（见 3.x）不在本次范围；
+Electron 集成层（窗口真实创建、IPC 真实往返）仍只能靠冒烟脚本覆盖。
 
 ---
 
@@ -361,6 +384,33 @@ BrowserWindow），进程退出时自动释放，不算真正泄漏。但 `messa
 本轮补的四个 pure 模块都是**已接入真实代码**的（不是死代码），
 判定逻辑的修改会真实影响行为。
 
+> **当前总数注记（2026-12-05 晚）**：以上是 P3 阶段的历史快照（798 项 / 68 个测试文件）。
+> 其后 P1 三项功能（托盘歌词开关、睡眠定时、歌单随机子集）与 #51 补测陆续合入，
+> 目前 `npm test` 为 **870 项 / 73 个测试文件**，pure 模块 54 个。
+> 上表各阶段数字保留原值以反映当时的增量，不代表当前基线。
+
+**播放链路补验（P1-3 遗留项收口）**：日志里留过一句「ContextMenu 点击后的实际
+播放链路不在 CDP 冒烟覆盖范围，需人工确认三种策略各点一次」。本轮补了
+`src/renderer/core/playlist-subset/playback-chain.test.ts`（10 项），用模块钩子
+加载**真实的 `playSubset` 服务层 + 真实 `pure.ts`**，把配置 / 收藏 / 播放器 /
+元数据 / 来源标记换成可观测 stub，模拟三次菜单点击：
+
+- 三种策略（`random` / `byArtist` / `favorite`）点击后都恰好调用一次
+  `playMusicWithReplaceQueue`，队列长度 = min(K, N)，元素保持原引用、不重复；
+- `byArtist` 覆盖多个不同歌手，`favorite` 只从收藏集合抽；
+- 三种策略都对**子集本身**调用了 `markMusicOriginSheet("sheet-1", subset)`；
+- 收藏为空 / 空列表 / K 非法值分别验证：返回 0、**不调用**替换队列
+  （不清空用户当前队列）、K 回退默认 20 并钳制到 1–999；
+- `trackPlayer` stub 只暴露 `playMusicWithReplaceQueue` 一个方法 ——
+  链路若碰了播放器核心其它 API 会直接 TypeError，等于顺带守住了
+  「零侵入 track-player、不碰音频链路」这条边界；
+- 静态核对 `Body/index.tsx` 三个菜单项各绑定哪个策略，以及 `ContextMenu`
+  的 `item.onClick?.()` 确实会同步派发（把「点击」与「播放」两头的接缝接上）。
+
+自此「下拉菜单点击后的播放链路」从「仅静态验收 + 需人工确认」升级为
+**可重复运行的真实服务层链路验证**；真机 CDP 冒烟仍未覆盖菜单点击，
+如需端到端确认仍需人工各点一次，但不再是唯一手段。
+
 ---
 
 ## 三、已确认做得好的地方
@@ -405,5 +455,5 @@ BrowserWindow），进程退出时自动释放，不算真正泄漏。但 `messa
 | P0 更新器 SHA256 校验 | 单元测试 + 真实 Release 的 `assets[].digest` 端到端查询验证；完整「下载 127MB → 哈希 → 比对」需在沙箱外跑 |
 | P1 权限白名单 | 单元测试（24 项）+ Electron 25 类型定义逐字段核对；真机行为需人工触发权限弹窗确认 |
 | P1 歌单恢复事务性 | 单元测试（24 项）+ **fake-indexeddb 提供真实 IndexedDB 的事务级验证**（10 项，含回滚逐项比对） |
-| P2 监听器 dispose 契约 | 单元测试（15 项）+ **Web 版 messageBus 真实实现的运行时验证**（7 项，含自递归静态防线） |
+| P2 监听器 dispose 契约 | 登记表单测（15 项）+ **Web 版 messageBus 真实实现的运行时验证**（7 项，含自递归静态防线）+ #51 补测：桌面 preload / 主进程 / 扩展 preload **三处真实实现的行为单测**（15 项，用模块钩子直接加载真实代码） |
 | P3 高风险模块补测试 | 单元测试（106 项，覆盖 plugin-manager / downloader / window-manager / service-manager 四个零覆盖模块）+ 打包产物核对新逻辑已进包 |
