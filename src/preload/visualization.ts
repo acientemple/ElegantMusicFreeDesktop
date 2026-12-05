@@ -2,8 +2,10 @@
 //
 // 与通用的 extension preload 的区别：不含 themepack / utils / electron-log
 // 这些需要 Node 文件系统或更多能力的模块。
-// 这个窗口只需要「配置 + i18n + 频谱帧通道 + 拖拽 + 缩放 + 全屏」几样，
-// 因此可以跑在 sandbox: true 的渲染进程里（比主窗口和歌词窗口更严格）。
+// 这个窗口只需要「配置 + i18n + 频谱帧通道 + 拖拽 + 缩放 + 全屏」几样。
+// 窗口是 nodeIntegration:false + contextIsolation:true（比主窗口/歌词窗口更严格），
+// 但 sandbox 仍只能为 false：preload bundle 被 asset-relocator 注入了 __dirname，
+// 沙箱化后取不到会白屏，详见 src/main/window-manager/index.ts 创建可视化窗口处的注释。
 import "@shared/global-context/preload";
 import "@shared/i18n/preload";
 import "@shared/app-config/preload";
