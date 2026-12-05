@@ -8,6 +8,7 @@ import AppConfig from "@shared/app-config/main";
 import windowManager from "@main/window-manager";
 import { IAppConfig } from "@/types/app-config";
 import messageBus from "@shared/message-bus/main";
+import { decideLyricMenuItems } from "./lyric-menu/pure";
 
 if (process.platform === "darwin") {
     Menu.setApplicationMenu(
@@ -237,39 +238,35 @@ class TrayManager {
         ctxMenu.push({
             type: "separator",
         });
-        /** TODO: 桌面歌词 */
-        // const lyricConfig = await getAppConfigPath("lyric");
-        // if (lyricConfig?.enableDesktopLyric) {
-        //     ctxMenu.push({
-        //         label: t("main.close_desktop_lyric"),
-        //         click() {
-        //             setLyricWindow(false);
-        //         },
-        //     });
-        // } else {
-        //     ctxMenu.push({
-        //         label: t("main.open_desktop_lyric"),
-        //         click() {
-        //             setLyricWindow(true);
-        //         },
-        //     });
-        // }
-        //
-        // if (lyricConfig?.lockLyric) {
-        //     ctxMenu.push({
-        //         label: t("main.unlock_desktop_lyric"),
-        //         click() {
-        //             setDesktopLyricLock(false);
-        //         },
-        //     });
-        // } else {
-        //     ctxMenu.push({
-        //         label: t("main.lock_desktop_lyric"),
-        //         click() {
-        //             setDesktopLyricLock(true);
-        //         },
-        //     });
-        // }
+        /********* 桌面歌词 **********/
+        // 在主进程闭环：主窗口关掉只剩托盘时，发命令给渲染进程没人消费。
+        // showLyricWindow / closeLyricWindow 自身会写 lyric.enableDesktopLyric，
+        // 触发 observedKey 的监听重建菜单，标签随之翻转，这里不再手动重建。
+        const lyricItems = decideLyricMenuItems({
+            visible: !!AppConfig.getConfig("lyric.enableDesktopLyric"),
+            locked: !!AppConfig.getConfig("lyric.lockLyric"),
+        });
+
+        for (const item of lyricItems) {
+            ctxMenu.push({
+                label: t(item.labelKey),
+                click: () => {
+                    if (item.action.type === "set-visibility") {
+                        if (item.action.visible) {
+                            this.windowManager.showLyricWindow();
+                        } else {
+                            this.windowManager.closeLyricWindow();
+                        }
+                    } else {
+                        // 锁定状态由 src/main/index.ts 的配置监听转成
+                        // lyricWindow.setIgnoreMouseEvents
+                        AppConfig.setConfig({
+                            "lyric.lockLyric": item.action.locked,
+                        });
+                    }
+                },
+            });
+        }
 
         ctxMenu.push({
             type: "separator",

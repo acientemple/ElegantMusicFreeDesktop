@@ -26,7 +26,9 @@
     "verify:web-deploy:prod": "node scripts/verify-web-deploy-layout.js --prod-deps",
     "verify:web-deploy:build": "node scripts/verify-web-deploy-build.js",
     "verify:web-deploy:public": "node scripts/verify-web-deploy-public.js",
-    "prepare": "husky"
+    "prepare": "husky",
+    "verify:resume-transaction": "node scripts/verify-resume-transaction.mjs",
+    "verify:dispose-contract": "node --experimental-strip-types scripts/verify-dispose-contract.mjs"
   },
   "keywords": [],
   "author": {
@@ -76,6 +78,7 @@
     "eslint": "^9.15.0",
     "eslint-import-resolver-typescript": "^3.6.3",
     "eslint-plugin-import": "^2.31.0",
+    "fake-indexeddb": "^6.2.9",
     "file-loader": "^6.2.0",
     "fork-ts-checker-webpack-plugin": "^7.3.0",
     "globals": "^15.12.0",

@@ -367,7 +367,10 @@
     "karaoke_karaoke_tag": "Guide Vocal",
     "karaoke_mv_tag": "MV",
     "update_needs_admin": "The app is installed in a system directory. Windows will ask for administrator permission during installation — please allow it and wait for the update to finish.",
-    "update_auto_install": "The app will close and overwrite itself once the download finishes. No manual action is needed."
+    "update_auto_install": "The app will close and overwrite itself once the download finishes. No manual action is needed.",
+    "update_no_digest_title": "This release has no checksum, auto-install is disabled",
+    "update_no_digest_desc": "The release page provides no SHA256 checksum, so the downloaded file cannot be verified. One-click update is disabled. Please download and install it manually from the release page.",
+    "update_digest_label": "Checksum (SHA256): "
   },
   "panel": {
     "play_list_song_num": "Playlist ({{number}} songs)",
