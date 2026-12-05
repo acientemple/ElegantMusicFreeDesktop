@@ -12,9 +12,17 @@ import localPlugin from "./internal-plugins/local-plugin";
 import { addRandomHash } from "@/common/normalize-util";
 import { IWindowManager } from "@/types/main/window-manager";
 import AppConfig from "@shared/app-config/main";
-import { compare } from "compare-versions";
 import { nanoid } from "nanoid";
 import logger from "@shared/logger/main";
+import {
+    classifyPluginSource,
+    decideInstallAcceptance,
+    extractManifestPluginUrls,
+    isInstalledVersionNewer,
+    isPluginScriptFile,
+    resolveReusableHash,
+    shouldIncludePlugin,
+} from "./pure";
 
 const axios = _axios.create({
     httpsAgent: new https.Agent({
@@ -218,6 +226,20 @@ class PluginManager {
     private async installPluginFromRawCodeImpl(funcCode: string) {
         const plugins = this.plugins;
         const plugin = new Plugin(funcCode, "");
+
+        // 解析失败的插件直接拒掉 —— 不写盘、不进列表
+        const rejection = decideInstallAcceptance(
+            {
+                name: plugin.name,
+                hash: plugin.hash,
+                version: plugin.instance?.version,
+            },
+            null,
+        );
+        if (rejection) {
+            throw new Error(rejection);
+        }
+
         const pluginIndex = plugins.findIndex((p) => p.hash === plugin.hash);
         if (pluginIndex !== -1) {
             // 静默忽略
@@ -228,11 +250,16 @@ class PluginManager {
             oldVersionPlugin &&
             !AppConfig.getConfig("plugin.notCheckPluginVersion")
         ) {
+            // 已装版本比待装的更新时拒绝。
+            //
+            // 这里不用 compare-versions：它在版本号为空或格式怪异时会抛异常，
+            // 而插件的 version 字段是可选的（没写就是空串）——
+            // 那样会让「安装一个没写版本号的插件」直接崩掉。
+            // isInstalledVersionNewer 对无法解析的版本号一律按「不拦」处理。
             if (
-                compare(
-                    oldVersionPlugin.instance.version ?? "",
-                    plugin.instance.version ?? "",
-                    ">",
+                isInstalledVersionNewer(
+                    oldVersionPlugin.instance?.version,
+                    plugin.instance?.version,
                 )
             ) {
                 throw new Error("已安装更新版本的插件");
@@ -276,7 +303,7 @@ class PluginManager {
             try {
                 const pluginPath = path.resolve(this.pluginBasePath, rawPluginNames[i]);
                 const fileStat = await fs.stat(pluginPath);
-                if (fileStat.isFile() && path.extname(pluginPath) === ".js") {
+                if (isPluginScriptFile(rawPluginNames[i], fileStat.isFile())) {
                     const funcCode = await fs.readFile(pluginPath, "utf-8");
                     const plugin = new Plugin(funcCode, pluginPath);
                     const oldPlugin = oldPluginMap.get(pluginPath);
@@ -287,14 +314,18 @@ class PluginManager {
                         }
                         continue;
                     }
-                    if (oldPlugin && oldPlugin.name === plugin.name) {
-                        // 同一个文件沿用旧 hash，页面上的旧引用才不会失效
-                        plugin.hash = oldPlugin.hash;
+                    // 同一个文件沿用旧 hash，页面上的旧引用才不会失效
+                    const reusableHash = resolveReusableHash(
+                        pluginPath,
+                        plugin.name,
+                        oldPlugin,
+                    );
+                    if (reusableHash) {
+                        plugin.hash = reusableHash;
                     }
-                    if (pluginHashSet.has(plugin.hash)) {
+                    if (!shouldIncludePlugin(plugin, pluginHashSet)) {
                         continue;
                     }
-                    pluginHashSet.add(plugin.hash);
                     plugins.push(plugin);
                 }
             } catch (e) {
@@ -308,15 +339,17 @@ class PluginManager {
     // 从本地文件安装插件
     public async installPluginFromLocalFile(urlLike: string) {
         try {
-            const url = urlLike.trim();
-            if (url.endsWith(".js")) {
-                const rawCode = await fs.readFile(url, "utf8");
+            const kind = classifyPluginSource(urlLike);
+            if (kind === "script") {
+                const rawCode = await fs.readFile(urlLike.trim(), "utf8");
                 await this.installPluginFromRawCodeImpl(rawCode);
-            } else if (url.endsWith(".json")) {
-                const jsonFile = JSON.parse(await fs.readFile(url, "utf8"));
+            } else if (kind === "manifest") {
+                const jsonFile = JSON.parse(
+                    await fs.readFile(urlLike.trim(), "utf8"),
+                );
 
-                for (const cfg of jsonFile?.plugins ?? []) {
-                    await this.installPluginFromUrlImpl(addRandomHash(cfg.url));
+                for (const url of extractManifestPluginUrls(jsonFile)) {
+                    await this.installPluginFromUrlImpl(addRandomHash(url));
                 }
             }
         } finally {
@@ -327,14 +360,15 @@ class PluginManager {
     // 从远程url安装插件
     public async installPluginFromRemoteUrl(urlLike: string) {
         try {
-            const url = urlLike.trim();
-            if (url.endsWith(".js")) {
-                await this.installPluginFromUrlImpl(addRandomHash(url));
-            } else if (url.endsWith(".json")) {
-                const jsonFile = (await axios.get(addRandomHash(url))).data;
+            const kind = classifyPluginSource(urlLike);
+            if (kind === "script") {
+                await this.installPluginFromUrlImpl(addRandomHash(urlLike.trim()));
+            } else if (kind === "manifest") {
+                const jsonFile = (await axios.get(addRandomHash(urlLike.trim())))
+                    .data;
 
-                for (const cfg of jsonFile?.plugins ?? []) {
-                    await this.installPluginFromUrlImpl(addRandomHash(cfg.url));
+                for (const url of extractManifestPluginUrls(jsonFile)) {
+                    await this.installPluginFromUrlImpl(addRandomHash(url));
                 }
             }
         } finally {

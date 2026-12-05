@@ -85,7 +85,7 @@ export function setupCommandAndEvents() {
     // 重复调用时先拆上一轮，保证幂等
     teardownCommandAndEvents();
 
-    activeRegistry = createSubscriptionRegistry(() => undefined);
+    activeRegistry = createSubscriptionRegistry();
 
     onCommand("SkipToNext", () => {
         trackPlayer.skipToNext();

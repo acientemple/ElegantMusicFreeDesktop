@@ -22,6 +22,12 @@ import { DownloadEvts, ee } from "./ee";
 import AppConfig from "@shared/app-config/renderer";
 import PluginManager from "@shared/plugin-manager/renderer";
 import { verifyDownloadedFile } from "./verify";
+import {
+    buildDownloadFileName,
+    clampDownloadConcurrency,
+    extractMediaExtension,
+    shouldQueueDownload,
+} from "./pure";
 import { i18n } from "@/shared/i18n/renderer";
 
 
@@ -67,19 +73,12 @@ function setupDownloaderWorker() {
     setDownloadingConcurrency(AppConfig.getConfig("download.concurrency"));
 }
 
-const concurrencyLimit = 20;
 const downloadingQueue = new PQueue({
     concurrency: 5,
 });
 
 function setDownloadingConcurrency(concurrency: number) {
-    if (isNaN(concurrency)) {
-        return;
-    }
-    downloadingQueue.concurrency = Math.min(
-        concurrency < 1 ? 1 : concurrency,
-        concurrencyLimit,
-    );
+    downloadingQueue.concurrency = clampDownloadConcurrency(concurrency);
 }
 
 async function startDownload(
@@ -90,9 +89,16 @@ async function startDownload(
     }
 
     const _musicItems = Array.isArray(musicItems) ? musicItems : [musicItems];
-    // 过滤掉已下载的、本地音乐、任务中的音乐
-    const _validMusicItems = _musicItems.filter(
-        (it) => !isDownloaded(it) && it.platform !== localPluginName,
+    // 过滤掉已下载的、本地音乐、以及同一批里重复的
+    // （重复的只下一次 —— 原来的 filter 漏了这一条，
+    //   同一首歌在列表里出现两次会下两遍）
+    const queuedKeys = new Set<string>();
+    const _validMusicItems = _musicItems.filter((it) =>
+        shouldQueueDownload(it, {
+            isDownloaded,
+            localPlatform: localPluginName,
+            queuedKeys,
+        }),
     );
 
     const downloadCallbacks = _validMusicItems.map((it) => {
@@ -108,7 +114,7 @@ async function startDownload(
             }
 
             downloadingProgress.get(pk).state = DownloadState.DOWNLOADING;
-            const fileName = `${it.title}-${it.artist}`.replace(/[/|\\?*"<>:]/g, "_");
+            const fileName = buildDownloadFileName(it.title, it.artist);
             await new Promise<void>((resolve) => {
                 downloadMusicImpl(it, fileName, (stateData) => {
                     downloadingProgress.set(pk, stateData);
@@ -161,7 +167,7 @@ async function downloadMusicImpl(
 
     try {
         if (mediaSource?.url) {
-            const ext = mediaSource.url.match(/.*\/.+\.([^./?#]+)/)?.[1] ?? "mp3";
+            const ext = extractMediaExtension(mediaSource.url);
             const downloadBasePath =
         AppConfig.getConfig("download.path") ??
         getGlobalContext().appPath.downloads;

@@ -10,7 +10,8 @@
  */
 
 import { fsUtil } from "@shared/utils/renderer";
-import { normalizeDuration } from "@/renderer/core/music-duration";
+import { normalizeDuration } from "@/common/duration-util";
+import { isCompleteDownload } from "./pure";
 
 /** 实际时长不足标称时长这个比例，就认为文件不完整 */
 const INCOMPLETE_RATIO = 0.5;
@@ -61,9 +62,5 @@ export async function verifyDownloadedFile(
         return true;
     }
     const actual = await measureAudioDuration(filePath);
-    // 量不出来（格式不支持、文件坏了等）就不拦，交给播放时的检查兜底
-    if (!actual) {
-        return true;
-    }
-    return actual >= declared * INCOMPLETE_RATIO;
+    return isCompleteDownload(actual, declared, INCOMPLETE_RATIO);
 }

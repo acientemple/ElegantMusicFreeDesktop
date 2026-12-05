@@ -9,14 +9,14 @@ import {
 
 describe("订阅登记表", () => {
     it("登记后计数增加", () => {
-        const registry = createSubscriptionRegistry((): void => undefined);
+        const registry = createSubscriptionRegistry();
         const cb = (): void => undefined;
         assert.equal(registry.add("SkipToNext", cb), true);
         assert.equal(registry.size, 1);
     });
 
     it("同一个回调对同一个命令重复登记只留一份", () => {
-        const registry = createSubscriptionRegistry((): void => undefined);
+        const registry = createSubscriptionRegistry();
         const cb = (): void => undefined;
         registry.add("SkipToNext", cb);
         const added = registry.add("SkipToNext", cb);
@@ -25,7 +25,7 @@ describe("订阅登记表", () => {
     });
 
     it("同一个回调注册到不同命令算两条", () => {
-        const registry = createSubscriptionRegistry((): void => undefined);
+        const registry = createSubscriptionRegistry();
         const cb = (): void => undefined;
         registry.add("SkipToNext", cb);
         registry.add("SkipToPrevious", cb);
@@ -33,14 +33,14 @@ describe("订阅登记表", () => {
     });
 
     it("不同回调注册到同一个命令算两条", () => {
-        const registry = createSubscriptionRegistry((): void => undefined);
+        const registry = createSubscriptionRegistry();
         registry.add("SkipToNext", (): void => undefined);
         registry.add("SkipToNext", (): void => undefined);
         assert.equal(registry.size, 2);
     });
 
     it("解除存在的订阅返回 true", () => {
-        const registry = createSubscriptionRegistry((): void => undefined);
+        const registry = createSubscriptionRegistry();
         const cb = (): void => undefined;
         registry.add("SkipToNext", cb);
         assert.equal(registry.remove("SkipToNext", cb), true);
@@ -48,12 +48,12 @@ describe("订阅登记表", () => {
     });
 
     it("解除不存在的订阅返回 false", () => {
-        const registry = createSubscriptionRegistry((): void => undefined);
+        const registry = createSubscriptionRegistry();
         assert.equal(registry.remove("SkipToNext", (): void => undefined), false);
     });
 
     it("重复解除同一订阅，第二次返回 false", () => {
-        const registry = createSubscriptionRegistry((): void => undefined);
+        const registry = createSubscriptionRegistry();
         const cb = (): void => undefined;
         registry.add("SkipToNext", cb);
         registry.remove("SkipToNext", cb);
@@ -61,7 +61,7 @@ describe("订阅登记表", () => {
     });
 
     it("list 按登记顺序返回快照", () => {
-        const registry = createSubscriptionRegistry((): void => undefined);
+        const registry = createSubscriptionRegistry();
         registry.add("A", (): void => undefined);
         registry.add("B", (): void => undefined);
         const list = registry.list();
@@ -72,7 +72,7 @@ describe("订阅登记表", () => {
     });
 
     it("clear 后计数归零", () => {
-        const registry = createSubscriptionRegistry((): void => undefined);
+        const registry = createSubscriptionRegistry();
         registry.add("A", (): void => undefined);
         registry.clear();
         assert.equal(registry.size, 0);
@@ -96,9 +96,7 @@ describe("回调标识", () => {
 describe("批量拆除", () => {
     it("按逆序逐条解除", () => {
         const order: string[] = [];
-        const registry = createSubscriptionRegistry((key) => {
-            order.push(key);
-        });
+        const registry = createSubscriptionRegistry();
 
         registry.add("A", (): void => undefined);
         registry.add("B", (): void => undefined);
@@ -113,7 +111,7 @@ describe("批量拆除", () => {
     });
 
     it("单条解除失败不影响其余的", () => {
-        const registry = createSubscriptionRegistry((): void => undefined);
+        const registry = createSubscriptionRegistry();
         registry.add("A", (): void => undefined);
         registry.add("B", (): void => undefined);
 
@@ -128,12 +126,12 @@ describe("批量拆除", () => {
     });
 
     it("空表拆除不报错", () => {
-        const registry = createSubscriptionRegistry((): void => undefined);
+        const registry = createSubscriptionRegistry();
         assert.equal(disposeSubscriptions(registry, (): void => undefined), 0);
     });
 
     it("解除后可以重新登记", () => {
-        const registry = createSubscriptionRegistry((): void => undefined);
+        const registry = createSubscriptionRegistry();
         const cb = (): void => undefined;
         registry.add("A", cb);
         disposeSubscriptions(registry, (): void => undefined);

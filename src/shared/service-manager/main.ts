@@ -3,13 +3,22 @@ import { app, ipcMain } from "electron";
 import { IWindowManager } from "@/types/main/window-manager";
 import { ServiceName } from "@shared/service-manager/common";
 import getResourcePath from "@/common/get-resource-path";
+import {
+    canStopService,
+    INITIAL_RETRY_DELAY,
+    nextRetryDelay,
+    portToHost,
+    shouldRestartService,
+} from "./pure";
 
 
 class ServiceInstance {
     private serviceProcess: ChildProcess = null;
-    private retryTimeOut = 6000;
+    private retryTimeOut = INITIAL_RETRY_DELAY;
     private started = false;
     private subprocessName: string;
+    /** 已经排了一次自动重启，避免叠加出多个定时器 */
+    private restartPending = false;
 
     private hostChangeCallback: (host: string | null) => void;
 
@@ -31,6 +40,7 @@ class ServiceInstance {
             return;
         }
         this.started = true;
+        this.restartPending = false;
         const servicePath = getResourcePath(".service/" + this.subprocessName + ".js");
         this.serviceProcess = fork(servicePath);
 
@@ -40,40 +50,74 @@ class ServiceInstance {
         }
 
         this.serviceProcess.on("message", (msg: IMessage) => {
-            const host = "http://127.0.0.1:" + msg.port;
-            this.hostChangeCallback(host);
+            const host = portToHost(msg?.port);
+            if (host) {
+                this.hostChangeCallback?.(host);
+            }
         });
 
         this.serviceProcess.on("error", () => {
-            if (this.started) {
-                setTimeout(() => {
-                    this.start(); // 自动重启子进程
-                }, this.retryTimeOut);
-
-                this.retryTimeOut = this.retryTimeOut > 300000 ? 300000 : this.retryTimeOut * 2;
-            }
+            this.scheduleRestart();
         });
 
         this.serviceProcess.on("exit", (code) => {
-            if (this.started) {
-                console.error(`Service exited with code ${code}. Restarting...`);
-                setTimeout(() => {
-                    this.start(); // 自动重启子进程
-                }, this.retryTimeOut);
-
-                this.retryTimeOut = this.retryTimeOut > 300000 ? 300000 : this.retryTimeOut * 2;
-            }
+            console.error(`Service exited with code ${code}. Restarting...`);
+            this.scheduleRestart();
         });
+    }
+
+    /**
+     * 安排一次自动重启。
+     *
+     * 原来的写法是直接在 exit/error 回调里 `setTimeout(() => this.start())`，
+     * 但 `start()` 开头有 `if (this.started) return;` ——
+     * 退出时 `started` 仍然是 true，于是重启的 `start()` 会**立刻返回**，
+     * 子进程永远起不来，自动重启形同虚设。
+     *
+     * 现在改为：先把 `started` 置为 false（允许下次 start 真正执行），
+     * 再排一次退避重试。
+     */
+    private scheduleRestart() {
+        if (!shouldRestartService(this.started, this.restartPending)) {
+            return;
+        }
+        this.restartPending = true;
+        // 允许下一次 start() 真正执行
+        this.started = false;
+
+        const delay = this.retryTimeOut;
+        this.retryTimeOut = nextRetryDelay(this.retryTimeOut);
+
+        setTimeout(() => {
+            this.restartPending = false;
+            if (!this.started) {
+                this.start();
+            }
+        }, delay);
     }
 
     stop() {
         this.started = false;
-        if (!this.serviceProcess.killed) {
+        this.restartPending = false;
+
+        // 进程可能已经是 null（重复 stop，或 start 从未成功）——
+        // 直接访问 .killed 会抛空指针
+        if (!canStopService(!!this.serviceProcess, this.serviceProcess?.killed)) {
+            this.serviceProcess = null;
+            this.retryTimeOut = INITIAL_RETRY_DELAY;
+            this.hostChangeCallback?.(null);
+            return;
+        }
+
+        try {
             this.serviceProcess.removeAllListeners();
             this.serviceProcess.kill();
+        } catch (e) {
+            console.log("停止服务子进程失败", e);
+        } finally {
             this.serviceProcess = null;
-            this.retryTimeOut = 6000;
-            this.hostChangeCallback(null);
+            this.retryTimeOut = INITIAL_RETRY_DELAY;
+            this.hostChangeCallback?.(null);
         }
     }
 }
