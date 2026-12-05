@@ -95,3 +95,12 @@ describe("healthSnapshot", () => {
         assert.equal(snap[2].lastCheckAt, 456);
     });
 });
+
+
+// ── 导出契约（逐个补齐 pure 模块导出覆盖）──────────────────────
+// 这些导出此前只被模块内部函数间接使用、测试里没有直接断言。
+// 用动态 import 自包含地取到模块，避免改动上面的 import 列表。
+it("导出契约：HEALTHY_THRESHOLD 是健康阈值 1", async () => {
+    const m = await import("./pure.ts");
+    assert.equal(m.HEALTHY_THRESHOLD, 1);
+});

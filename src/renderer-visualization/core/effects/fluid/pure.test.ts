@@ -245,3 +245,13 @@ test("平流把密度搬离注入点，场会铺开而不是堆在一格", () =>
         `涡旋应当把密度铺开，实得只有 ${occupied} 格有内容`,
     );
 });
+
+
+// ── 导出契约（逐个补齐 pure 模块导出覆盖）──────────────────────
+// 这些导出此前只被模块内部函数间接使用、测试里没有直接断言。
+// 用动态 import 自包含地取到模块，避免改动上面的 import 列表。
+test("导出契约：FIELD_MAX_VALUE / SOFTENING 常量", async () => {
+    const m = await import("./pure.ts");
+    assert.equal(m.FIELD_MAX_VALUE, 3);
+    assert.equal(m.SOFTENING, 2.5);
+});

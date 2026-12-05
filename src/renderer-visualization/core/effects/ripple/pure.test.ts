@@ -97,3 +97,14 @@ test("粗糙度越高，涟漪边缘起伏越大", () => {
     assert.ok(spread(2) > spread(1));
     assert.ok(spread(1) > 0);
 });
+
+
+// ── 导出契约（逐个补齐 pure 模块导出覆盖）──────────────────────
+// 这些导出此前只被模块内部函数间接使用、测试里没有直接断言。
+// 用动态 import 自包含地取到模块，避免改动上面的 import 列表。
+test("导出契约：涟漪速度 / 波长 / 分段数", async () => {
+    const m = await import("./pure.ts");
+    assert.equal(m.RIPPLE_SPEED, 235);
+    assert.equal(m.RIPPLE_WAVELENGTH, 42);
+    assert.equal(m.RIPPLE_SEGMENTS, 54);
+});

@@ -210,3 +210,25 @@ describe("工具函数", () => {
         assert.equal(getMusicKey("QQ音乐", "123"), "QQ音乐@123");
     });
 });
+
+
+// ── 导出契约（逐个补齐 pure 模块导出覆盖）──────────────────────
+// 这些导出此前只被模块内部函数间接使用、测试里没有直接断言。
+// 用动态 import 自包含地取到模块，避免改动上面的 import 列表。
+it("导出契约：findSheet / findMusic / isOrphan 与排序键", async () => {
+    const m = await import("./pure.ts");
+    assert.equal(m.sortIndexKey, "$sortIndex");
+    assert.equal(m.timeStampKey, "$timeStamp");
+    const data = {
+        sheets: [{ id: "s1" }],
+        musicStore: [{ platform: "p", id: "1" }],
+    } as unknown as Parameters<typeof m.findSheet>[0];
+    assert.equal(m.findSheet(data, "s1")?.id, "s1");
+    assert.equal(m.findSheet(data, "missing"), undefined);
+    assert.equal(m.findMusic(data, "p", "1")?.id, "1");
+    assert.equal(m.findMusic(data, "p", "2"), undefined);
+    const orphan = {} as unknown as Parameters<typeof m.isOrphan>[0];
+    assert.equal(m.isOrphan(orphan), true);
+    const kept = { $: "lyric" } as unknown as Parameters<typeof m.isOrphan>[0];
+    assert.equal(m.isOrphan(kept), false);
+});

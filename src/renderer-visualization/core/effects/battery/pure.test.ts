@@ -60,3 +60,12 @@ test("没有节拍时不抖", () => {
     assert.ok(Math.abs(still.dx) < 1e-9);
     assert.ok(Math.abs(still.dy) < 1e-9);
 });
+
+
+// ── 导出契约（逐个补齐 pure 模块导出覆盖）──────────────────────
+// 这些导出此前只被模块内部函数间接使用、测试里没有直接断言。
+// 用动态 import 自包含地取到模块，避免改动上面的 import 列表。
+test("导出契约：BATTERY_SURFACE_AMPLITUDE 是曲面振幅 0.12", async () => {
+    const m = await import("./pure.ts");
+    assert.equal(m.BATTERY_SURFACE_AMPLITUDE, 0.12);
+});

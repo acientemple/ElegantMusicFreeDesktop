@@ -144,3 +144,12 @@ test("咬合深度是可配的，默认咬得够深", () => {
     const shallow = buildTunnelShape(profile, 16, 0.2);
     assert.ok(deep[0] > shallow[0]);
 });
+
+
+// ── 导出契约（逐个补齐 pure 模块导出覆盖）──────────────────────
+// 这些导出此前只被模块内部函数间接使用、测试里没有直接断言。
+// 用动态 import 自包含地取到模块，避免改动上面的 import 列表。
+test("导出契约：TUNNEL_FOCAL 300", async () => {
+    const m = await import("./pure.ts");
+    assert.equal(m.TUNNEL_FOCAL, 300);
+});

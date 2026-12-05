@@ -362,3 +362,13 @@ test("候选上限限制展开数量，避免救援请求无限增长", () => {
     const items = Array.from({ length: 20 }, (_, i) => ({ platform: "qq", id: String(i) }));
     assert.equal(buildCandidateAttempts(items, "standard", 3).length, 12);
 });
+
+
+// ── 导出契约（逐个补齐 pure 模块导出覆盖）──────────────────────
+// 这些导出此前只被模块内部函数间接使用、测试里没有直接断言。
+// 用动态 import 自包含地取到模块，避免改动上面的 import 列表。
+test("导出契约：抓取超时 8000 / 重试上限 2", async () => {
+    const m = await import("./pure.ts");
+    assert.equal(m.SOURCE_FETCH_TIMEOUT, 8000);
+    assert.equal(m.TRANSIENT_RETRY_LIMIT, 2);
+});

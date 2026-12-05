@@ -72,3 +72,13 @@ test("发射方向朝上并呈扇形展开", () => {
     assert.ok(emitters[0].angle < -Math.PI / 2);
     assert.ok(emitters[emitters.length - 1].angle > -Math.PI / 2);
 });
+
+
+// ── 导出契约（逐个补齐 pure 模块导出覆盖）──────────────────────
+// 这些导出此前只被模块内部函数间接使用、测试里没有直接断言。
+// 用动态 import 自包含地取到模块，避免改动上面的 import 列表。
+test("导出契约：粒子速度上下界 60 / 260", async () => {
+    const m = await import("./pure.ts");
+    assert.equal(m.PARTICLE_MIN_SPEED, 60);
+    assert.equal(m.PARTICLE_MAX_SPEED, 260);
+});

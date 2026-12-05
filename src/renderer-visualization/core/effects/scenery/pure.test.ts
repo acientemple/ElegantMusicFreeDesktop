@@ -280,3 +280,21 @@ test("粒子自转只改变角度，不改变半径", () => {
         assert.ok(Math.abs(before - after) < 1e-4);
     }
 });
+
+
+// ── 导出契约（逐个补齐 pure 模块导出覆盖）──────────────────────
+// 这些导出此前只被模块内部函数间接使用、测试里没有直接断言。
+// 用动态 import 自包含地取到模块，避免改动上面的 import 列表。
+test("导出契约：faceNormal 返回单位视空间法线", async () => {
+    const m = await import("./pure.ts");
+    const mesh = { faces: [0, 1, 2] };
+    const projection = { view: [0, 0, 0, 1, 0, 0, 0, 1, 0] };
+    const n = m.faceNormal(
+        mesh as unknown as Parameters<typeof m.faceNormal>[0],
+        projection as unknown as Parameters<typeof m.faceNormal>[1],
+        0,
+    );
+    assert.equal(n.length, 3);
+    assert.ok(Math.abs(Math.hypot(n[0], n[1], n[2]) - 1) < 1e-6);
+    assert.ok(Math.abs(n[2] - 1) < 1e-6, "xy 平面三角形应朝向 +z");
+});

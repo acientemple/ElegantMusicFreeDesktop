@@ -12,9 +12,15 @@
  *   2. 代码里静态引用的 i18n key 必须三个语种都有
  *   3. pure.ts 必须零依赖（不能 import 别名 / electron / DOM 全局）
  *   4. 每个 pure.ts 必须有同名 pure.test.ts
+ *   5. 每个 pure.ts 的具名值导出都要在同名单测里被直接断言
+ *      （只被模块内部间接用到的常量 / 函数也要有一份显式契约）
  *
  * 用法：node scripts/verify-conventions.js
  */
+
+// 本文件由 Node 直接执行（`npm run verify:conventions`），是 CommonJS 脚本；
+// require 是有意为之，不是 TypeScript 模块里的误用。
+/* eslint-disable @typescript-eslint/no-require-imports */
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -194,6 +200,29 @@ const forbiddenImports = [
     { pattern: /\bwindow\./, why: "浏览器全局 window" },
 ];
 
+/** 抓 pure.ts 的具名值导出；type / interface 没有运行时行为，不计入 */
+function collectValueExports(text) {
+    const names = new Set();
+    const decl =
+        /export\s+(?:async\s+)?(?:function|const|let|var|class)\s+([A-Za-z_$][\w$]*)/g;
+    let m;
+    while ((m = decl.exec(text))) {
+        names.add(m[1]);
+    }
+    const reExport = /export\s*\{([^}]*)\}/g;
+    while ((m = reExport.exec(text))) {
+        for (const part of m[1].split(",")) {
+            const t = part.trim();
+            if (!t) {
+                continue;
+            }
+            const as = t.split(/\s+as\s+/);
+            names.add((as[1] || as[0]).trim());
+        }
+    }
+    return [...names];
+}
+
 function verifyPureModules() {
     const pureFiles = walk(srcDir, (f) => path.basename(f) === "pure.ts");
     if (!pureFiles.length) {
@@ -216,9 +245,26 @@ function verifyPureModules() {
         const testFile = file.replace(/\.ts$/, ".test.ts");
         if (!fs.existsSync(testFile)) {
             addProblem("pure", `${relative(file)} 没有配套的 ${relative(testFile)}`);
+            continue;
+        }
+
+        // 每个具名值导出都要在单测里被直接断言：只被模块内部函数间接用到的
+        // 常量 / 函数，行为改了不会有人发现，必须补一份显式契约。
+        const testText = fs.readFileSync(testFile, "utf8");
+        const uncovered = collectValueExports(text).filter(
+            (name) => !new RegExp(`\\b${name}\\b`).test(testText),
+        );
+        if (uncovered.length) {
+            addProblem(
+                "pure",
+                `${relative(file)} 的这些导出没有在单测里被直接断言：` +
+                    uncovered.join(", "),
+            );
         }
     }
-    console.log(`  pure 模块：${pureFiles.length} 个，全部检查了零依赖与单测配套`);
+    console.log(
+        `  pure 模块：${pureFiles.length} 个，检查了零依赖、单测配套与导出覆盖`,
+    );
 }
 
 /* ------------------------------------------------------------------ *

@@ -212,3 +212,22 @@ test("复用缓冲时原地更新而不是重新分配", () => {
     );
     assert.notDeepEqual([...positions], afterFirst, "数据应当被覆盖成新的");
 });
+
+
+// ── 导出契约（逐个补齐 pure 模块导出覆盖）──────────────────────
+// 这些导出此前只被模块内部函数间接使用、测试里没有直接断言。
+// 用动态 import 自包含地取到模块，避免改动上面的 import 列表。
+test("导出契约：KALEIDO_SECTOR_ANGLE 与 computeKaleidoRadii", async () => {
+    const m = await import("./pure.ts");
+    assert.ok(Math.abs(m.KALEIDO_SECTOR_ANGLE - Math.PI / 3) < 1e-9);
+    const samples = new Float32Array([0, 0.5, -1]);
+    const radii = m.computeKaleidoRadii(samples, 1);
+    assert.equal(radii.length, 3);
+    assert.ok(Math.abs(radii[0] - 0.42) < 1e-6);
+    assert.ok(Math.abs(radii[1] - 0.92) < 1e-6);
+    assert.ok(Math.abs(radii[2] - 1.42) < 1e-6);
+    const out = new Float32Array(3);
+    assert.equal(m.computeKaleidoRadii(samples, 1, 0, 0, out), out);
+    const pulsed = m.computeKaleidoRadii(samples, 1, 1);
+    assert.ok(pulsed[0] > radii[0], "节拍包络应把整圈往外推");
+});

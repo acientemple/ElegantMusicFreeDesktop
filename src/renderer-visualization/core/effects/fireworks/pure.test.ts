@@ -68,3 +68,14 @@ test("速度分量由角度与速度确定", () => {
     assert.ok(Math.abs(down.vx) < 1e-6);
     assert.ok(Math.abs(down.vy - 100) < 1e-6);
 });
+
+
+// ── 导出契约（逐个补齐 pure 模块导出覆盖）──────────────────────
+// 这些导出此前只被模块内部函数间接使用、测试里没有直接断言。
+// 用动态 import 自包含地取到模块，避免改动上面的 import 列表。
+test("导出契约：火花速度上下界 70 / 230", async () => {
+    const m = await import("./pure.ts");
+    assert.equal(m.FIREWORK_MIN_SPEED, 70);
+    assert.equal(m.FIREWORK_MAX_SPEED, 230);
+    assert.ok(m.FIREWORK_MIN_SPEED < m.FIREWORK_MAX_SPEED);
+});

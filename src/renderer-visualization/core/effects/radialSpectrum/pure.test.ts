@@ -64,3 +64,13 @@ test("柱长有下限且不超过最大值", () => {
     assert.equal(radialBarLength(1, 100), RADIAL_BAR_MIN_LENGTH + 100);
     assert.ok(radialBarLength(2, 100) <= RADIAL_BAR_MIN_LENGTH + 100);
 });
+
+
+// ── 导出契约（逐个补齐 pure 模块导出覆盖）──────────────────────
+// 这些导出此前只被模块内部函数间接使用、测试里没有直接断言。
+// 用动态 import 自包含地取到模块，避免改动上面的 import 列表。
+test("导出契约：包络 attack / release 常量", async () => {
+    const m = await import("./pure.ts");
+    assert.equal(m.RADIAL_ATTACK, 0.34);
+    assert.equal(m.RADIAL_RELEASE, 0.08);
+});
